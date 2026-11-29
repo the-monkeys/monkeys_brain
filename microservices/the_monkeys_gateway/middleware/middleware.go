@@ -66,8 +66,9 @@ func NewCorsMiddleware() gin.HandlerFunc {
 func LogRequestBody() gin.HandlerFunc {
 	lg := zap.S().With("middleware", "req_body")
 	return func(c *gin.Context) {
-		// Keyed creation bodies must be bounded and read only after authentication.
-		if _, keyed := c.Request.Header[http.CanonicalHeaderKey("Idempotency-Key")]; keyed && idempotency.IsCreation(c.Request.Method, c.FullPath()) {
+		// Creation handlers own body limits after authentication. Do not read
+		// unknown-length anonymous bodies here, whether keyed or unkeyed.
+		if idempotency.IsCreation(c.Request.Method, c.FullPath()) {
 			c.Next()
 			return
 		}

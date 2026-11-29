@@ -140,7 +140,20 @@ func loadStoreContent(ctx context.Context, q storeQuery, a storeActor, t *pb.Tar
 		visible := c.visibility == "public" || c.visibility == "unlisted" || (c.visibility == "group_members" && member) || c.attending
 		return c, visible && (c.group == 0 || c.groupVisibility == "public" || member || c.attending), nil
 	case "group":
-		return c, own || (c.status == "published" && (c.visibility == "public" || member)), nil
+		if own {
+			return c, true, nil
+		}
+		if c.status == "published" {
+			return c, c.visibility == "public" || c.visibility == "unlisted" || member, nil
+		}
+		if !member {
+			return c, false, nil
+		}
+		// Match the group service: active managers can inspect drafts and
+		// other non-public lifecycle states. A retained inactive role cannot.
+		var staff bool
+		err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM group_members WHERE group_id=$1 AND user_id=$2 AND status='active' AND role IN ('co_organizer','moderator'))`, c.group, a.id).Scan(&staff)
+		return c, staff, err
 	case "discussion":
 		if c.group != 0 && c.groupStatus != "published" {
 			return c, false, nil

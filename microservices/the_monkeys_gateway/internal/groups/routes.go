@@ -55,6 +55,8 @@ func RegisterGroupRouter(
 	}
 	guard := authx.NewGuard(gsc.Client, lg)
 
+	registerOrganizationRouter(router, gsc, mware.AuthOptional, mware.AuthRequired, creationGuards...)
+
 	// -------------------------------------------------------------------
 	// Public reads
 	// -------------------------------------------------------------------

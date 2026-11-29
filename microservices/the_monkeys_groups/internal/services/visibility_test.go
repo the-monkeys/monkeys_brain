@@ -43,6 +43,19 @@ func TestGroupVisibleToViewer(t *testing.T) {
 			want: true,
 		},
 	}
+	for _, role := range []string{"co_organizer", "moderator"} {
+		for _, standing := range []string{"", "pending", "left", "removed", "banned"} {
+			cases = append(cases, struct {
+				name string
+				g    *pb.Group
+				want bool
+			}{
+				name: "inactive staff " + role + "/" + standing,
+				g:    &pb.Group{Status: "published", Visibility: "private", ViewerRole: role, ViewerMemberStatus: standing},
+				want: false,
+			})
+		}
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := groupVisibleToViewer(tc.g); got != tc.want {

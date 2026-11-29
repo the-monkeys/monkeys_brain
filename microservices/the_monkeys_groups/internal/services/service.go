@@ -209,7 +209,10 @@ func groupVisibleToViewer(g *pb.Group) bool {
 		return false
 	}
 	role := g.ViewerRole
-	if role == "organizer" || role == "co_organizer" || role == "moderator" {
+	if role == "organizer" {
+		return true
+	}
+	if (role == "co_organizer" || role == "moderator") && g.ViewerMemberStatus == "active" {
 		return true
 	}
 	if g.Status != "published" {

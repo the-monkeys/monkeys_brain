@@ -75,7 +75,7 @@ func (w privateWriter) Write(p []byte) (int, error) {
 }
 func (w privateWriter) WriteString(p string) (int, error) { return w.Write([]byte(p)) }
 func contentPath(path string) bool {
-	for _, p := range []string{"/api/v1/discussions", "/api/v1/events", "/api/v1/groups", "/api/v1/group-invites", "/api/v1/blog", "/api/v2/blog", "/api/v2/posts", "/api/v2/search/suggest"} {
+	for _, p := range []string{"/api/v1/discussions", "/api/v1/events", "/api/v1/groups", "/api/v1/organizations", "/api/v1/group-invites", "/api/v1/blog", "/api/v2/blog", "/api/v2/posts", "/api/v2/search/suggest"} {
 		if path == p || strings.HasPrefix(path, p+"/") {
 			return true
 		}
@@ -101,12 +101,12 @@ func routeTarget(path string) *pb.Target {
 		return nil
 	}
 	switch parts[2] {
-	case "events", "groups":
-		if parts[3] == "user" || parts[3] == "group" || parts[3] == "attending" {
+	case "events", "groups", "organizations":
+		if parts[3] == "user" || parts[3] == "group" || parts[3] == "attending" || parts[3] == "mine" {
 			return nil
 		}
 		kind := "event"
-		if parts[2] == "groups" {
+		if parts[2] == "groups" || parts[2] == "organizations" {
 			kind = "group"
 		}
 		return &pb.Target{Kind: kind, Id: parts[3]}
@@ -313,14 +313,14 @@ func collect(root any, path string) []document {
 	}
 	// Only established DTO containers are traversed. Article blocks and arbitrary
 	// user JSON are never interpreted as content identities.
-	for key, kind := range map[string]string{"blogs": "blog", "hits": "blog", "latest_news": "blog", "trending_news": "blog", "drafts": "blog", "published": "blog", "events": "event", "groups": "group", "discussions": "discussion"} {
+	for key, kind := range map[string]string{"blogs": "blog", "hits": "blog", "latest_news": "blog", "trending_news": "blog", "drafts": "blog", "published": "blog", "events": "event", "groups": "group", "organizations": "group", "discussions": "discussion"} {
 		if rows, ok := obj[key].([]any); ok {
 			for _, v := range rows {
 				add(v, kind)
 			}
 		}
 	}
-	for key, kind := range map[string]string{"event": "event", "group": "group", "discussion": "discussion"} {
+	for key, kind := range map[string]string{"event": "event", "group": "group", "organization": "group", "discussion": "discussion"} {
 		if obj[key] != nil {
 			add(obj[key], kind)
 		}

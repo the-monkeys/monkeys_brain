@@ -290,3 +290,38 @@ func TestHomepageRestrictionPreservesAssessmentAndCardOrder(t *testing.T) {
 		t.Fatal("raw content survived concealment", w.Body.String())
 	}
 }
+
+func TestOrganizationEnvelopesUseGroupModeration(t *testing.T) {
+	for _, tc := range []struct{ path, body string }{
+		{"/api/v1/organizations/restricted", `{"organization":{"slug":"restricted","name":"secret","description":"secret","logo_image":"secret.jpg"}}`},
+		{"/api/v1/organizations", `{"organizations":[{"slug":"restricted","name":"secret","logo_image":"secret.jpg"}],"total":1}`},
+		{"/api/v1/organizations/mine", `{"organizations":[{"slug":"restricted","name":"secret","description":"secret"}],"total":1}`},
+	} {
+		f := &fakePolicy{}
+		w := serve(t, tc.path, tc.body, f)
+		if w.Code != 200 || strings.Contains(w.Body.String(), "secret") || f.calls != 1 {
+			t.Fatalf("%s: %d %s calls=%d", tc.path, w.Code, w.Body, f.calls)
+		}
+		failed := serve(t, tc.path, tc.body, &fakePolicy{fail: true})
+		if failed.Code != 503 || strings.Contains(failed.Body.String(), "secret") {
+			t.Fatalf("policy failure leaked: %d %s", failed.Code, failed.Body)
+		}
+		adult := serve(t, tc.path, tc.body, &fakePolicy{revealed: true})
+		if adult.Code != 200 || !strings.Contains(adult.Body.String(), "secret") {
+			t.Fatalf("revealed adult blocked: %d %s", adult.Code, adult.Body)
+		}
+	}
+}
+func TestOrganizationTargetsReuseGroupIdentity(t *testing.T) {
+	target := routeTarget("/api/v1/organizations/college")
+	if target == nil || target.Kind != "group" || target.Id != "college" {
+		t.Fatalf("bad target %v", target)
+	}
+	if routeTarget("/api/v1/organizations/mine") != nil {
+		t.Fatal("mine treated as a group slug")
+	}
+	docs := collect(map[string]any{"organization": map[string]any{"slug": "college"}}, "/api/v1/organizations/college")
+	if len(docs) != 1 || docs[0].target.Kind != "group" {
+		t.Fatalf("bad envelope %v", docs)
+	}
+}

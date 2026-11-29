@@ -11,6 +11,12 @@ import (
 // user_account.id values internally; callers only ever speak the public
 // identifiers.
 type GroupDB interface {
+	// Explicit organization profiles; ordinary groups remain unchanged.
+	CreateOrganization(ctx context.Context, req *pb.CreateGroupReq) (*pb.Group, error)
+	GetOrganization(ctx context.Context, req *pb.GetGroupReq) (*pb.Group, error)
+	ListOrganizations(ctx context.Context, req *pb.ListGroupsReq) ([]*pb.Group, int32, error)
+	GetUserOrganizations(ctx context.Context, req *pb.ListGroupsReq) ([]*pb.Group, int32, error)
+
 	// Group lifecycle
 	CreateGroup(ctx context.Context, req *pb.CreateGroupReq) (*pb.Group, error)
 	UpdateGroup(ctx context.Context, req *pb.UpdateGroupReq) (*pb.Group, error)

@@ -37,7 +37,7 @@ func (b *keyedBodyReader) Close() error               { return nil }
 
 func TestKeyedCreationBodyIsNotReadBeforeAuthentication(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	for _, path := range []string{"/api/v1/events", "/api/v1/events/series", "/api/v1/events/:slug/clone", "/api/v1/groups", "/api/v1/groups/:slug/events", "/api/v1/user/verification"} {
+	for _, path := range []string{"/api/v1/events", "/api/v1/events/series", "/api/v1/events/:slug/clone", "/api/v1/groups", "/api/v1/organizations", "/api/v1/groups/:slug/events", "/api/v1/user/verification"} {
 		r := gin.New()
 		r.Use(LogRequestBody())
 		r.POST(path, func(c *gin.Context) { c.AbortWithStatus(401) })
@@ -52,5 +52,21 @@ func TestKeyedCreationBodyIsNotReadBeforeAuthentication(t *testing.T) {
 		if w.Code != 401 || body.reads != 0 {
 			t.Fatalf("%s body read before auth: status=%d reads=%d", path, w.Code, body.reads)
 		}
+	}
+}
+
+func TestUnkeyedOrganizationBodyIsNotReadBeforeAuthentication(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(LogRequestBody())
+	r.POST("/api/v1/organizations", func(c *gin.Context) { c.AbortWithStatus(401) })
+	body := &keyedBodyReader{}
+	req := httptest.NewRequest("POST", "/api/v1/organizations", nil)
+	req.Body = body
+	req.ContentLength = -1
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != 401 || body.reads != 0 {
+		t.Fatalf("body read before login: %d, reads=%d", w.Code, body.reads)
 	}
 }

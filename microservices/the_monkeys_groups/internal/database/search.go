@@ -11,6 +11,7 @@ import (
 	"github.com/the-monkeys/the_monkeys/common/geo"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -162,7 +163,24 @@ func groupNearestOrderBy(lat, lng float64, existingArgs int) (string, []any) {
 // supplied filters. Only public, published groups surface here; unlisted and
 // private groups are reachable by direct slug, not discovery.
 func (db *groupDB) ListGroups(ctx context.Context, req *pb.ListGroupsReq) ([]*pb.Group, int32, error) {
+	return db.listGroups(ctx, req, false)
+}
+
+func (db *groupDB) listGroups(ctx context.Context, req *pb.ListGroupsReq, organizationsOnly bool) ([]*pb.Group, int32, error) {
+	if req == nil {
+		req = &pb.ListGroupsReq{}
+	}
+	req = proto.Clone(req).(*pb.ListGroupsReq)
+	// Both group and organization discovery are public endpoints. Private
+	// drafts belong in the authenticated caller's own membership listing.
+	req.Status = "published"
+	if req.Offset < 0 {
+		req.Offset = 0
+	}
 	args, where := groupListFilter(req)
+	if organizationsOnly {
+		where += organizationOnlyFilter
+	}
 
 	var total int32
 	if err := db.db.QueryRowContext(ctx,
@@ -201,6 +219,10 @@ func (db *groupDB) ListGroups(ctx context.Context, req *pb.ListGroupsReq) ([]*pb
 // all statuses, stamping the viewer's role on each. The user is identified by
 // account id when present, otherwise username.
 func (db *groupDB) GetUserGroups(ctx context.Context, req *pb.ListGroupsReq) ([]*pb.Group, int32, error) {
+	return db.getUserGroups(ctx, req, false)
+}
+
+func (db *groupDB) getUserGroups(ctx context.Context, req *pb.ListGroupsReq, organizationsOnly bool) ([]*pb.Group, int32, error) {
 	var (
 		userID int64
 		err    error
@@ -217,12 +239,24 @@ func (db *groupDB) GetUserGroups(ctx context.Context, req *pb.ListGroupsReq) ([]
 		return nil, 0, err
 	}
 
+	viewerIsTarget := req.Username == "" && req.AccountId != ""
+	if req.Username != "" && req.AccountId != "" {
+		viewerID, viewerErr := resolveAccount(ctx, db.db, req.AccountId)
+		if viewerErr != nil {
+			return nil, 0, viewerErr
+		}
+		viewerIsTarget = viewerID == userID
+	}
+
 	const membershipJoin = ` JOIN group_members gm ON gm.group_id = g.id
 		AND gm.user_id = $1 AND gm.status = 'active'`
 
 	publicFilter := ""
-	if req.PublicOnly {
-		publicFilter = " AND g.visibility = 'public' AND g.status = 'published'"
+	if organizationsOnly {
+		publicFilter = organizationOnlyFilter
+	}
+	if req.PublicOnly || !viewerIsTarget {
+		publicFilter += " AND g.visibility = 'public' AND g.status = 'published'"
 	}
 
 	var total int32
@@ -246,8 +280,10 @@ func (db *groupDB) GetUserGroups(ctx context.Context, req *pb.ListGroupsReq) ([]
 		if err != nil {
 			return nil, 0, status.Error(codes.Internal, "failed to scan group")
 		}
-		g.ViewerRole = role
-		g.ViewerMemberStatus = memberStatusActive
+		if viewerIsTarget {
+			g.ViewerRole = role
+			g.ViewerMemberStatus = memberStatusActive
+		}
 		groups = append(groups, g)
 	}
 	return groups, total, rows.Err()

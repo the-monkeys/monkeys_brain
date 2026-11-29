@@ -291,7 +291,7 @@ func IsCreation(method, path string) bool {
 		return false
 	}
 	switch path {
-	case "/api/v1/events", "/api/v1/events/series", "/api/v1/events/:slug/clone", "/api/v1/groups", "/api/v1/groups/:slug/events", "/api/v1/user/verification":
+	case "/api/v1/events", "/api/v1/events/series", "/api/v1/events/:slug/clone", "/api/v1/groups", "/api/v1/organizations", "/api/v1/groups/:slug/events", "/api/v1/user/verification":
 		return true
 	}
 	return false

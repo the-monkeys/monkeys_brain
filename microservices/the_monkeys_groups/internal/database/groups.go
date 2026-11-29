@@ -191,6 +191,10 @@ func defaultVisibilityValue(v string) string {
 // and attaches any topics — atomically. The organizer's rights are implicit, so
 // no permission rows are written.
 func (db *groupDB) CreateGroup(ctx context.Context, req *pb.CreateGroupReq) (*pb.Group, error) {
+	return db.createGroup(ctx, req, false)
+}
+
+func (db *groupDB) createGroup(ctx context.Context, req *pb.CreateGroupReq, organization bool) (*pb.Group, error) {
 	if strings.TrimSpace(req.Name) == "" {
 		return nil, status.Error(codes.InvalidArgument, "group name is required")
 	}
@@ -237,6 +241,11 @@ func (db *groupDB) CreateGroup(ctx context.Context, req *pb.CreateGroupReq) (*pb
 			return err
 		}
 
+		if organization {
+			if _, err = tx.ExecContext(ctx, `INSERT INTO organizations (group_id) VALUES ($1)`, groupID); err != nil {
+				return status.Error(codes.Internal, "failed to create organization")
+			}
+		}
 		out, err = db.getGroupByID(ctx, tx, groupID, req.AccountId)
 		return err
 	})

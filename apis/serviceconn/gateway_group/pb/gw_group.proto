@@ -350,6 +350,13 @@ message AuthorizeGroupResp {
 // -----------------------------------------------------------------------------
 
 service GroupService {
+    // Organization profiles reuse group identity and membership. Dedicated
+    // methods fail before mutation when a gateway calls an older service.
+    rpc CreateOrganization(CreateGroupReq) returns (GroupResp);
+    rpc GetOrganization(GetGroupReq) returns (GroupResp);
+    rpc ListOrganizations(ListGroupsReq) returns (ListGroupsResp);
+    rpc GetUserOrganizations(ListGroupsReq) returns (ListGroupsResp);
+
     // Group CRUD
     rpc CreateGroup(CreateGroupReq) returns (GroupResp);
     rpc UpdateGroup(UpdateGroupReq) returns (GroupResp);
