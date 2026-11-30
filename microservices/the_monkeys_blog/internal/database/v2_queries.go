@@ -10,6 +10,7 @@ import (
 
 	"github.com/elastic/go-elasticsearch/v8/esapi"
 	"github.com/the-monkeys/the_monkeys/common/audience"
+	"github.com/the-monkeys/the_monkeys/common/topicsemantics"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_blog/internal/constants"
 	"github.com/the-monkeys/the_monkeys/searchdoc"
 )
@@ -21,7 +22,7 @@ func (es *elasticsearchStorage) SaveBlog(ctx context.Context, blog map[string]in
 	// (title/summary/body/tags). This runs on every write so the v3
 	// alias receives a self-contained, search-ready document without
 	// any cross-shard joins at query time.
-	blog = searchdoc.Apply(blog)
+	blog = searchdoc.Apply(topicsemantics.SanitizeAuthorInput(blog))
 
 	req := esapi.IndexRequest{
 		Index:      constants.ElasticsearchBlogIndex,
