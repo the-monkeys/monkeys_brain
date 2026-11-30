@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_blog/pb"
+	"github.com/the-monkeys/the_monkeys/common/topicsemantics"
 	"github.com/the-monkeys/the_monkeys/constants"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_blog/internal/models"
 	"google.golang.org/grpc"
@@ -282,13 +284,7 @@ func (blog *BlogService) BlogsOfFollowingAccounts(req *pb.FollowingAccounts, str
 		return status.Errorf(codes.Internal, "Error fetching blogs of following accounts: %v", err)
 	}
 
-	// TODO: remove a key from here blogs blogs = []map[string]interface{}
-	removeKeyFromBlogs(blogs, "action")
-	removeKeyFromBlogs(blogs, "Action")
-	removeKeyFromBlogs(blogs, "Ip")
-	removeKeyFromBlogs(blogs, "Client")
-
-	blogBytes, err := json.Marshal(blogs)
+	blogBytes, err := marshalBlogBodies(blogs, "Action")
 	if err != nil {
 		blog.logger.Errorf("Error marshalling blogs: %v", err)
 		return status.Errorf(codes.Internal, "Error marshalling blogs: %v", err)
@@ -303,6 +299,27 @@ func (blog *BlogService) BlogsOfFollowingAccounts(req *pb.FollowingAccounts, str
 	}
 
 	return nil
+}
+
+// Full-body responses may contain raw storage fields. Only curated metadata
+// readers are allowed to supply verified topic senses.
+func blogBodyResponse(body map[string]any, extraLegacyKeys ...string) map[string]any {
+	response := topicsemantics.SanitizeAuthorInput(body)
+	delete(response, "action")
+	delete(response, "Ip")
+	delete(response, "Client")
+	for _, key := range extraLegacyKeys {
+		delete(response, key)
+	}
+	return response
+}
+
+func marshalBlogBodies(blogs []map[string]any, extraLegacyKeys ...string) ([]byte, error) {
+	response := slices.Clone(blogs)
+	for i, body := range response {
+		response[i] = blogBodyResponse(body, extraLegacyKeys...)
+	}
+	return json.Marshal(response)
 }
 
 func removeKeyFromBlogs(blogs []map[string]interface{}, key string) {
@@ -325,11 +342,7 @@ func (blog *BlogService) GetBlogs(req *pb.GetBlogsReq, stream pb.BlogService_Get
 			return status.Errorf(codes.Internal, "Error fetching blogs by group: %v", err)
 		}
 
-		removeKeyFromBlogs(blogs, "action")
-		removeKeyFromBlogs(blogs, "Ip")
-		removeKeyFromBlogs(blogs, "Client")
-
-		blogBytes, err := json.Marshal(blogs)
+		blogBytes, err := marshalBlogBodies(blogs)
 		if err != nil {
 			blog.logger.Errorf("Error marshalling blogs: %v", err)
 			return status.Errorf(codes.Internal, "Error marshalling blogs: %v", err)
@@ -358,12 +371,7 @@ func (blog *BlogService) GetBlogs(req *pb.GetBlogsReq, stream pb.BlogService_Get
 			}
 		}
 
-		// TODO: remove a key from here blogs blogs = []map[string]interface{}
-		removeKeyFromBlogs(blogs, "action")
-		removeKeyFromBlogs(blogs, "Ip")
-		removeKeyFromBlogs(blogs, "Client")
-
-		blogBytes, err := json.Marshal(blogs)
+		blogBytes, err := marshalBlogBodies(blogs)
 		if err != nil {
 			blog.logger.Errorf("Error marshalling blogs: %v", err)
 			return status.Errorf(codes.Internal, "Error marshalling blogs: %v", err)
@@ -397,12 +405,7 @@ func (blog *BlogService) GetBlogs(req *pb.GetBlogsReq, stream pb.BlogService_Get
 		}
 	}
 
-	// TODO: remove a key from here blogs blogs = []map[string]interface{}
-	removeKeyFromBlogs(blogs, "action")
-	removeKeyFromBlogs(blogs, "Ip")
-	removeKeyFromBlogs(blogs, "Client")
-
-	blogBytes, err := json.Marshal(blogs)
+	blogBytes, err := marshalBlogBodies(blogs)
 	if err != nil {
 		blog.logger.Errorf("Error marshalling blogs: %v", err)
 		return status.Errorf(codes.Internal, "Error marshalling blogs: %v", err)
@@ -450,13 +453,7 @@ func (blog *BlogService) GetBlogsBySlice(req *pb.GetBlogsBySliceReq, stream pb.B
 		return status.Errorf(codes.Internal, "Error fetching blogs by slice: %v", err)
 	}
 
-	// TODO: remove a key from here blogs blogs = []map[string]interface{}
-	removeKeyFromBlogs(blogs, "action")
-	removeKeyFromBlogs(blogs, "Action")
-	removeKeyFromBlogs(blogs, "Ip")
-	removeKeyFromBlogs(blogs, "Client")
-
-	blogBytes, err := json.Marshal(blogs)
+	blogBytes, err := marshalBlogBodies(blogs, "Action")
 	if err != nil {
 		blog.logger.Errorf("Error marshalling blogs: %v", err)
 		return status.Errorf(codes.Internal, "Error marshalling blogs: %v", err)
@@ -473,6 +470,13 @@ func (blog *BlogService) GetBlogsBySlice(req *pb.GetBlogsBySliceReq, stream pb.B
 	return nil
 }
 
+const topicSemanticsReadUserAgent = "Monkeys-Topic-Semantics-Bot/1.0"
+
+// Skip only the public read used by topic enrichment to verify eligibility.
+func shouldTrackBlogRead(req *pb.BlogReq) bool {
+	return req.GetIsDraft() || req.GetUserAgent() != topicSemanticsReadUserAgent
+}
+
 func (blog *BlogService) GetBlog(ctx context.Context, req *pb.BlogReq) (*anypb.Any, error) {
 	blogId := req.GetBlogId()
 	accountId := req.GetAccountId()
@@ -483,7 +487,9 @@ func (blog *BlogService) GetBlog(ctx context.Context, req *pb.BlogReq) (*anypb.A
 	if isDraft {
 		action = constants.READ_DRAFT
 	}
-	go blog.trackBlogActivity(accountId, action, "blog", blogId, req)
+	if shouldTrackBlogRead(req) && blog.qConn != nil {
+		go blog.trackBlogActivity(accountId, action, "blog", blogId, req)
+	}
 
 	blogData, err := blog.osClient.GetBlogByBlogId(ctx, blogId, isDraft)
 	if err != nil {
@@ -496,12 +502,7 @@ func (blog *BlogService) GetBlog(ctx context.Context, req *pb.BlogReq) (*anypb.A
 		return nil, status.Errorf(codes.NotFound, "Blog not found")
 	}
 
-	delete(blogData, "action")
-	delete(blogData, "Action")
-	delete(blogData, "Ip")
-	delete(blogData, "Client")
-
-	blogBytes, err := json.Marshal(blogData)
+	blogBytes, err := json.Marshal(blogBodyResponse(blogData, "Action"))
 	if err != nil {
 		blog.logger.Errorf("GetBlog: Error marshalling blog %s: %v", blogId, err)
 		return nil, status.Errorf(codes.Internal, "Error marshalling blog: %v", err)
@@ -523,12 +524,7 @@ func (blog *BlogService) MetaGetFeedBlogs(req *pb.BlogListReq, stream pb.BlogSer
 			blog.logger.Errorf("Error fetching blogs by tags: %v", err)
 			return status.Errorf(codes.Internal, "Error fetching blogs by tags: %v", err)
 		}
-		// TODO: remove a key from here blogs blogs = []map[string]interface{}
-		removeKeyFromBlogs(blogs, "action")
-		removeKeyFromBlogs(blogs, "Ip")
-		removeKeyFromBlogs(blogs, "Client")
-
-		blogBytes, err := json.Marshal(blogs)
+		blogBytes, err := marshalBlogBodies(blogs)
 		if err != nil {
 			blog.logger.Errorf("Error marshalling blogs: %v", err)
 			return status.Errorf(codes.Internal, "Error marshalling blogs: %v", err)
@@ -552,12 +548,7 @@ func (blog *BlogService) MetaGetFeedBlogs(req *pb.BlogListReq, stream pb.BlogSer
 		return status.Errorf(codes.Internal, "Error fetching blogs by tags: %v", err)
 	}
 
-	removeKeyFromBlogs(blogs, "action")
-	removeKeyFromBlogs(blogs, "Action")
-	removeKeyFromBlogs(blogs, "Ip")
-	removeKeyFromBlogs(blogs, "Client")
-
-	blogBytes, err := json.Marshal(blogs)
+	blogBytes, err := marshalBlogBodies(blogs, "Action")
 	if err != nil {
 		blog.logger.Errorf("Error marshalling blogs: %v", err)
 		return status.Errorf(codes.Internal, "Error marshalling blogs: %v", err)
