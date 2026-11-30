@@ -14,7 +14,7 @@
 - [x] Resolve actual topic IDs, register reviewed AI/fashion definitions additively, provision only the dedicated vector alias, enable bounded local enrichment and demonstrate current-source-signed projections on AI/fashion articles. If suitable existing examples do not share the ambiguous topic, add clearly scoped local-only demonstration articles through the existing publishing flow; never edit existing author content to manufacture a match.
 - [x] Test model outage/unresolved/stale/privacy behavior, old topic and multiword topic publishing compatibility, and no inference on browser reads.
 - [x] Run focused and full frontend checks, affected Go/model tests, production frontend build with isolated configuration, source-preservation checks, and visible inbuilt-browser desktop/mobile search -> meaning -> correct article -> Back flows.
-- [ ] Obtain independent review, correct confirmed findings, commit and push only relevant changes as GorillaGigabytes. Save production configuration instructions and exact local evidence; no PR, production deployment, or traffic/revenue claims.
+- [x] Obtain independent review, correct confirmed findings, commit and push only relevant changes as GorillaGigabytes. Save production configuration instructions and exact local evidence; no PR, production deployment, or traffic/revenue claims.
 
 ## Review focus
 
@@ -33,4 +33,4 @@
 
 ## Final local verification
 
-See docs/verification/2026-11-30-semantic-topics-ui.md for real-model/API/browser, outage/retry, source-preservation, tests and retained failure evidence. Final commit/push is the remaining delivery step; no PR or production activation is authorized here.
+See docs/verification/2026-11-30-semantic-topics-ui.md for real-model/API/browser, outage/retry, source-preservation, tests and retained failure evidence. Backend implementation 34a686c and frontend 39bd4149 were verified on the remote feature branches as GorillaGigabytes. No PR was created and production remains unactivated. The user creates the PRs and deploys.
