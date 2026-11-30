@@ -2,6 +2,7 @@ package topicenrichment
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	pb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_moderation/pb"
 	"github.com/the-monkeys/the_monkeys/common/topicsemantics"
 )
 
@@ -141,7 +143,11 @@ func anonymousArticleAllowed(article map[string]any) (bool, bool) {
 		}
 		flag, valid := rating["is_nsfw"].(bool)
 		if !valid {
-			return false, false
+			// applyRating writes an explicit root false, but pb.Access omits its
+			// nested false. Accept only that verified gateway wire shape.
+			if _, present := rating["is_nsfw"]; present || !gatewayOmittedSafeRating(article, rating) {
+				return false, false
+			}
 		}
 		if flag {
 			return false, true
@@ -179,4 +185,34 @@ func anonymousArticleAllowed(article map[string]any) (bool, bool) {
 		}
 	}
 	return true, true
+}
+
+// The gateway's default "unknown" scan status is not an unknown access decision:
+// its moderation store has evaluated author/staff/scanner/legacy/media flags and
+// applyRating explicitly writes their aggregate decision to root is_nsfw.
+func gatewayOmittedSafeRating(article, rating map[string]any) bool {
+	rootNSFW, explicit := article["is_nsfw"].(bool)
+	id, validID := article["blog_id"].(string)
+	if !explicit || rootNSFW || !validID || id == "" {
+		return false
+	}
+	// encoding/json otherwise treats null protobuf scalars as their zero value.
+	for _, value := range rating {
+		if value == nil {
+			return false
+		}
+	}
+	raw, err := json.Marshal(rating)
+	if err != nil {
+		return false
+	}
+	var access pb.Access
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&access) != nil {
+		return false
+	}
+	return access.Target != nil && access.Target.Kind == "blog" && access.Target.Id == id &&
+		access.Revision > 0 && access.ScanStatus == "unknown" && !access.IsNsfw &&
+		!access.CanReveal && !access.Revealed && access.Reason == ""
 }

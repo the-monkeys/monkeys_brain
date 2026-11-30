@@ -335,3 +335,57 @@ labels. Definition management does not itself backfill or rewrite article metada
 Exit status: 0 for successful help/dry-run/mapping/apply; 2 for invalid arguments,
 manifests or mapping inputs; 1 for configuration loading, registry connection,
 preflight, write, cancellation or output errors.
+
+
+## Topics page connection and release configuration
+
+The frontend retains verified `topic_senses` in public metadata. Topics Explore
+search can show populated meaning choices (for example, two meanings of one
+literal topic) and opens the existing `/topics/<topic>?sense=<sense>` view. The
+unqualified topic still includes every eligible article carrying its original
+label, including articles for which the model abstained. Empty meanings never
+become links. No names, example topic IDs or classifications are hardcoded into
+the frontend. The existing author autocomplete still accepts new multiword
+topics, which the normal publishing flow creates under General.
+
+A meaning's category is separate derived information; it does not rewrite the
+legacy topic category, author tags, follow identity, article text or URL. Topics
+without reviewed definitions keep their existing behavior. Adding the model is
+not an automatic taxonomy for every word in the database.
+
+Deploy the backend migration and application first with the worker disabled.
+The frontend can be released independently: absent or invalid meaning metadata
+falls back to the existing literal topic flow. Enable enrichment only after the
+operator steps above and the following configuration have been verified:
+
+- `TOPIC_SEMANTICS_PUBLIC_API_URL`: the matching anonymous `/api/v2` service,
+  reachable from the worker and not a crawler-privileged or authenticated URL.
+- `TOPIC_SEMANTICS_EMBEDDING_BASE_URL`: the protected model service origin;
+  it may run on a different server. Do not expose the local test facade publicly.
+- `TOPIC_SEMANTICS_SIGNING_KEY`: a private stable key of at least 32 bytes.
+  Keep it in service secrets, never in frontend environment variables.
+- `TOPIC_SEMANTICS_DB_SSLMODE`: require/verify database TLS in production.
+- `TOPIC_SEMANTICS_INDEX`: the separately provisioned definition write alias,
+  never the article alias. Pin its model metadata and dimensions.
+- `TOPIC_SEMANTICS_MODEL_ID`, `TOPIC_SEMANTICS_INFERENCE_ENDPOINT`, and
+  `TOPIC_SEMANTICS_DIMENSIONS`: the exact verified provider identity; the local
+  English test uses pinned MiniLM (384 dimensions), not an E5 model despite
+  the test endpoint's historical name.
+- `TOPIC_SEMANTICS_MIN_SIMILARITY` and `TOPIC_SEMANTICS_MIN_MARGIN`:
+  explicitly reviewed thresholds. The local .35/.08 values are test settings,
+  not a validated production-wide quality promise.
+- `TOPIC_SEMANTICS_INTERVAL_SECONDS` and `TOPIC_SEMANTICS_BATCH_SIZE`:
+  bounded background work; start conservatively for the server's resources.
+- `TOPIC_SEMANTICS_ENABLED=true`: only after these prerequisites pass.
+
+No new frontend semantic-service key is required. Existing API URLs must point
+to the matching backend. The editor retains the existing WebSocket token flow;
+older gateways returning 404 can use browser-managed HttpOnly cookies only when
+an explicit ws(s) endpoint has the same hostname as the page. Configure the
+existing `NEXT_PUBLIC_WSS_URL_V2` accordingly. A different hostname needs the
+supported token path. Authentication errors do not trigger the fallback.
+
+Verify after deployment: the normal anonymous metadata response, populated
+meaning links, AI/fashion article isolation, generic topic fallback, mobile
+wrapping, an older article, and ordinary new-topic publishing. Do not treat
+successful local tests as production deployment, Google indexing or traffic.
