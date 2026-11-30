@@ -111,7 +111,7 @@ func routeTarget(path string) *pb.Target {
 		}
 		return &pb.Target{Kind: kind, Id: parts[3]}
 	case "discussions":
-		if parts[3] != "following" {
+		if parts[3] != "following" && parts[3] != "public-catalog" {
 			return &pb.Target{Kind: "discussion", Id: parts[3]}
 		}
 	}
@@ -157,7 +157,7 @@ func (s *Service) Middleware(identity gin.HandlerFunc) gin.HandlerFunc {
 			return
 		}
 		// Loads identity without advancing the handler chain. Invalid credentials remain anonymous.
-		if identity != nil {
+		if identity != nil && path != publicDiscussionCatalogPath {
 			identity(c)
 		}
 		c.Header("Cache-Control", "private, no-store")
@@ -248,6 +248,10 @@ func (s *Service) Middleware(identity gin.HandlerFunc) gin.HandlerFunc {
 			dec.UseNumber()
 			if err := dec.Decode(&root); err != nil {
 				c.JSON(503, gin.H{"error": "Content response is invalid."})
+				return
+			}
+			if path == publicDiscussionCatalogPath && !s.publicDiscussionCatalog(c, root) {
+				c.JSON(503, gin.H{"error": "Public discussion discovery is temporarily unavailable."})
 				return
 			}
 			docs := collect(root, path)

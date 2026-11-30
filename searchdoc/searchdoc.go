@@ -50,7 +50,7 @@ type Fields struct {
 // the input.
 //
 // Algorithm:
-//  1. First non-empty `header` block becomes the title.
+//  1. First non-empty `header` or native `title` block becomes the title.
 //  2. Body = newline-joined text of every block that carries prose,
 //     in document order.
 //  3. Summary = first 300 runes of body, cut on a word boundary.
@@ -76,14 +76,14 @@ func Build(doc map[string]interface{}) Fields {
 			continue
 		}
 
-		text := blockText(data)
+		text := textForBlock(btype, data)
 		if text == "" {
 			continue
 		}
 
-		// Title = first non-empty header. Subsequent headers go into
+		// Title = first non-empty header/native title. Subsequent headers go into
 		// the body so they remain searchable but don't override.
-		if title == "" && strings.EqualFold(btype, "header") {
+		if title == "" && (strings.EqualFold(btype, "header") || strings.EqualFold(btype, "title")) {
 			title = text
 			// Keep title in body too — users sometimes search for
 			// title words expecting them to count toward body BM25.
@@ -179,27 +179,8 @@ func blockText(data map[string]interface{}) string {
 			}
 		}
 	}
-	// `items` (list/checklist) is a []string or []map; flatten if so.
-	if items, ok := data["items"].([]interface{}); ok && len(items) > 0 {
-		var sb strings.Builder
-		for i, it := range items {
-			if i > 0 {
-				sb.WriteByte(' ')
-			}
-			switch v := it.(type) {
-			case string:
-				sb.WriteString(stripHTMLLite(v))
-			case map[string]interface{}:
-				if s, ok := v["text"].(string); ok {
-					sb.WriteString(stripHTMLLite(s))
-				} else if s, ok := v["content"].(string); ok {
-					sb.WriteString(stripHTMLLite(s))
-				}
-			}
-		}
-		return strings.TrimSpace(sb.String())
-	}
-	return ""
+	// Lists may contain nested item objects as well as legacy strings.
+	return structuredText(data["items"])
 }
 
 // stripHTMLLite removes the small subset of inline HTML editorjs

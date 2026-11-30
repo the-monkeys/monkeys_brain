@@ -6,6 +6,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/the-monkeys/the_monkeys/searchdoc"
 )
 
 // publicCatalogHits validates the search envelope separately from individual
@@ -60,7 +62,7 @@ func publicCatalogMetadata(source map[string]interface{}) map[string]interface{}
 	}
 	blog, _ := source["blog"].(map[string]interface{})
 	blocks, _ := blog["blocks"].([]interface{})
-	var title, firstHeader, paragraphTitle, firstParagraph, firstImage string
+	var title, firstHeader, paragraphTitle, firstImage string
 	for _, raw := range blocks {
 		block, ok := raw.(map[string]interface{})
 		if !ok {
@@ -88,9 +90,6 @@ func publicCatalogMetadata(source map[string]interface{}) map[string]interface{}
 				}
 			}
 		case "paragraph":
-			if firstParagraph == "" {
-				firstParagraph = text
-			}
 			if paragraphTitle == "" && strings.TrimSpace(text) != "" {
 				paragraphTitle = text
 			}
@@ -110,7 +109,7 @@ func publicCatalogMetadata(source map[string]interface{}) map[string]interface{}
 		title = paragraphTitle
 	}
 	metadata["title"] = title
-	metadata["first_paragraph"] = firstParagraph
+	metadata["first_paragraph"] = searchdoc.Excerpt(map[string]interface{}{"blog": blog})
 	metadata["first_image"] = firstImage
 	addOptionalMetadata(metadata, source)
 	return metadata

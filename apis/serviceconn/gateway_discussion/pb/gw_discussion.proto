@@ -93,6 +93,16 @@ message EditDiscussionReq {
     string body = 3;
 }
 
+// Anonymous discovery only: no identity, profile, body, or caller-controlled limit.
+message PublicDiscussionCatalogReq {
+    string before_id = 1;
+}
+
+message PublicDiscussionCatalogResp {
+    repeated string discussion_ids = 1;
+    string next_cursor = 2;
+}
+
 service DiscussionService {
     rpc CreateDiscussion(CreateDiscussionReq) returns (DiscussionResp);
     rpc ListDiscussions(ListDiscussionsReq) returns (ListDiscussionsResp);
@@ -101,4 +111,5 @@ service DiscussionService {
     rpc LikeDiscussion(DiscussionActionReq) returns (LikeDiscussionResp);
     rpc EditDiscussion(EditDiscussionReq) returns (DiscussionResp);
     rpc DeleteDiscussion(DiscussionActionReq) returns (DiscussionResp);
+    rpc PublicDiscussionCatalog(PublicDiscussionCatalogReq) returns (PublicDiscussionCatalogResp);
 }

@@ -172,3 +172,12 @@ func replyProto(r discussions.Reply) *pb.DiscussionReply {
 		CreatedAt:      timestamppb.New(r.CreatedAt),
 	}
 }
+
+// PublicDiscussionCatalog has no caller identity and cannot widen its audience.
+func (s *DiscussionService) PublicDiscussionCatalog(ctx context.Context, req *pb.PublicDiscussionCatalogReq) (*pb.PublicDiscussionCatalogResp, error) {
+	ids, next, err := s.db.ListPublicDiscussionIDs(ctx, req.GetBeforeId())
+	if err != nil {
+		return nil, err
+	}
+	return &pb.PublicDiscussionCatalogResp{DiscussionIds: ids, NextCursor: next}, nil
+}
