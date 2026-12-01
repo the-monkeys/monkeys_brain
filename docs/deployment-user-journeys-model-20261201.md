@@ -7,8 +7,10 @@ or infrastructure changes were used to prepare it. Codex raises the backend and 
 ## Existing production workflow confirmed by the owner
 
 Production uses Docker Compose on a server/VM, the existing `.env`, and images
-built by GitHub Actions after PR merge. PostgreSQL, Elasticsearch and MinIO
-remain on the existing server with their existing persistent data.
+built by GitHub Actions after PR merge. Production PostgreSQL runs directly on the server, outside Docker. Preserve its
+existing host connection and data directory. Keep the existing Elasticsearch and
+MinIO deployments and persistent data unchanged. Local QA used a restored Docker
+PostgreSQL fixture; that is not the production topology.
 
 1. Review and merge the paired PRs when ready. Both use `bump:minor` for their
    additive functionality. The existing version-bump workflow owns release tags;
@@ -21,8 +23,8 @@ remain on the existing server with their existing persistent data.
    images using the same production project, Compose files, and `.env`. Prefer
    verified digests in the existing production override. A successful PR build
    alone does not mean the production `latest` image was published.
-4. Follow the application-service order below. Keep existing database, search,
-   object-storage and queue containers/volumes in place. Do not copy local QA
+4. Follow the application-service order below. Leave server-hosted PostgreSQL and its data
+   directory unchanged; retain the existing search, object-storage and queue deployments. Do not copy local QA
    `.env` values, test DNS, Mailpit routing, credentials, or image tags to production.
 5. First verify ordinary publishing and public discovery with semantic processing
    disabled. Provision and validate the production model before optional activation.
@@ -66,7 +68,7 @@ Evidence: `schema/000001_intital_relation_setup.up.sql` (topics and follows),
 4. Deploy the matching discussions service before the matching gateway for the
    additive public-catalog RPC; deploy the fixed groups service and blog before the matching gateway for publication readiness. Deploy any other services changed by
    the release, with semantic processing still disabled. Preserve existing user,
-   auth, storage, queue and infrastructure services and persistent volumes.
+   auth, storage, queue and infrastructure deployments and their persistent data.
 5. Deploy the tested frontend with its existing production API/site/WebSocket
    origins. It handles absent meaning metadata through literal topic fallback.
    No model key or semantic signing secret belongs in frontend configuration.
@@ -120,16 +122,20 @@ SELECT to_regclass('public.topics'), to_regclass('public.user_interest'),
 SELECT id, description, category, user_id FROM topics ORDER BY id;
 ```
 
-Use the deployment's protected connection configuration for its normal migrate
-job. The checked-in migration runner is `migrate/migrate:v4.15.2`, mounts `schema`
-at `/migrations`, and runs `up`. Inspect the current ledger and the complete
-outstanding set before invoking it; never use `force` to hide a dirty/mismatched
-ledger. This branch has no migration 000026; do not invent or replay one. Before
+Use the existing production migration process against the server-hosted
+PostgreSQL connection. The repository's local Compose migration runner is not a
+requirement to containerize PostgreSQL. Keep the production host, port, database,
+credentials and TLS configuration; do not substitute the local `the_monkeys_db`
+Docker hostname. Inspect the current ledger and complete outstanding migration
+set before applying it; never use `force` to hide a dirty/mismatched ledger. This branch has no migration 000026; do not invent or replay one. Before
 later integrating paid organizations, reconcile that work's migration numbering
 with this semantic migration instead of silently overwriting a migration.
 
 After applying, verify the table/constraint/index and that original topics and
 follows match the backup. Leave the additive table in place on application rollback.
+
+A field-by-field configuration profile and plain-language validation explanation
+are in [production-topic-semantics-env-20261201.md](production-topic-semantics-env-20261201.md).
 
 ## Model provisioning: exact contract and missing production artifact
 
