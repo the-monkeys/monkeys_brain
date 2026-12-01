@@ -226,6 +226,7 @@ func RegisterBlogRouter(router *gin.Engine, cfg *config.Config, authClient *auth
 		routesV2.POST("/to-draft/:blog_id", mware.AuthzRequired, blogClient.MoveBlogToDraft)
 		// Get my draft blog by id
 		routesV2.GET("/my-draft/:blog_id", mware.AuthzRequired, blogClient.GetDraftBlogByBlogIdV2)
+		routesV2.GET("/:blog_id/publication-readiness", mware.AuthzRequired, publicationReadiness)
 		// Schedule blog
 		routesV2.POST("/:blog_id/schedule_blog", mware.AuthzRequired, blogClient.ScheduleBlog)
 	}
