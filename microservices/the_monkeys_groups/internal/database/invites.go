@@ -46,6 +46,11 @@ func (db *groupDB) AddMember(ctx context.Context, req *pb.AddMemberReq) error {
 		if _, _, err = authorizeGroup(ctx, tx, req.Slug, req.AccountId, permManageMembers); err != nil {
 			return err
 		}
+		if role != roleMember {
+			if _, _, err = authorizeGroup(ctx, tx, req.Slug, req.AccountId, permManageRoles); err != nil {
+				return err
+			}
+		}
 		targetID, err := resolveUsername(ctx, tx, req.TargetUsername)
 		if err != nil {
 			return err
@@ -156,6 +161,11 @@ func (db *groupDB) CreateInvite(ctx context.Context, req *pb.CreateInviteReq) (*
 		if err != nil {
 			return err
 		}
+		if role != roleMember {
+			if _, _, err = authorizeGroup(ctx, tx, req.Slug, req.AccountId, permManageRoles); err != nil {
+				return err
+			}
+		}
 		maxUses := req.MaxUses
 		if maxUses < 0 {
 			maxUses = 0
@@ -191,8 +201,17 @@ func (db *groupDB) ListInvites(ctx context.Context, req *pb.ListInvitesReq) ([]*
 		return nil, err
 	}
 
+	roleFilter := ""
+	if _, _, err := authorizeGroup(ctx, db.db, req.Slug, req.AccountId, permManageRoles); err != nil {
+		if status.Code(err) != codes.PermissionDenied {
+			return nil, err
+		}
+		// A token grants its embedded role, so membership moderators may only
+		// read invitations for roles they are allowed to assign.
+		roleFilter = " AND i.role = 'member'"
+	}
 	rows, err := db.db.QueryContext(ctx,
-		inviteSelect+" WHERE i.group_id = $1 ORDER BY i.created_at DESC", groupID)
+		inviteSelect+" WHERE i.group_id = $1"+roleFilter+" ORDER BY i.created_at DESC", groupID)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "failed to list invites")
 	}

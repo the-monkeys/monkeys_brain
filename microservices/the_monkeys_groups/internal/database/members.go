@@ -319,6 +319,28 @@ func (db *groupDB) UpdateMemberRole(ctx context.Context, req *pb.UpdateMemberRol
 	})
 }
 
+// authorizeModerationTarget keeps co-organizer management behind manage_roles.
+// manage_members alone lets moderators police ordinary members, not evict the
+// people responsible for the group's settings and roles. Call under the group
+// lock, before any membership, permission, ban or member-count writes.
+func authorizeModerationTarget(ctx context.Context, q querier, groupID, targetID int64, slug, accountID string) error {
+	var role, memberStatus string
+	err := q.QueryRowContext(ctx,
+		`SELECT role, status FROM group_members WHERE group_id = $1 AND user_id = $2 FOR UPDATE`,
+		groupID, targetID).Scan(&role, &memberStatus)
+	if err == sql.ErrNoRows {
+		return nil // BanMember also accepts people who have not joined yet.
+	}
+	if err != nil {
+		return status.Error(codes.Internal, "failed to load target member role")
+	}
+	if role == roleCoOrganizer && memberStatus == memberStatusActive {
+		_, _, err = authorizeGroup(ctx, q, slug, accountID, permManageRoles)
+		return err
+	}
+	return nil
+}
+
 // RemoveMember evicts a member (status removed) and clears their grants.
 // Requires manage_members. The organizer cannot be removed.
 func (db *groupDB) RemoveMember(ctx context.Context, req *pb.UpdateMemberRoleReq) error {
@@ -341,6 +363,9 @@ func (db *groupDB) RemoveMember(ctx context.Context, req *pb.UpdateMemberRoleReq
 		}
 		if targetID == organizerID {
 			return status.Error(codes.FailedPrecondition, "cannot remove the organizer")
+		}
+		if err = authorizeModerationTarget(ctx, tx, groupID, targetID, req.Slug, req.AccountId); err != nil {
+			return err
 		}
 		cur, err := currentMemberStatus(ctx, tx, groupID, targetID)
 		if err != nil {
@@ -389,6 +414,9 @@ func (db *groupDB) BanMember(ctx context.Context, req *pb.UpdateMemberRoleReq) e
 		}
 		if targetID == organizerID {
 			return status.Error(codes.FailedPrecondition, "cannot ban the organizer")
+		}
+		if err = authorizeModerationTarget(ctx, tx, groupID, targetID, req.Slug, req.AccountId); err != nil {
+			return err
 		}
 
 		cur, err := currentMemberStatus(ctx, tx, groupID, targetID)

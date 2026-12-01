@@ -210,6 +210,7 @@ type Config struct {
 	Redis             Redis             `mapstructure:"redis"`
 	Minio             Minio             `mapstructure:"minio"`
 	SEO               SEO               `mapstructure:"seo"`
+	TopicSemantics    TopicSemantics    `mapstructure:"topic_semantics"`
 	FreeRangeNotify   FreeRangeNotify   `mapstructure:"freerangenotify"`
 	AppEnv            string            `mapstructure:"app_env"`
 }
@@ -411,6 +412,9 @@ func bindEnvVars() {
 	viper.BindEnv("seo.search_console_sitemap_url", "SEO_SEARCH_CONSOLE_SITEMAP_URL")
 	viper.BindEnv("seo.base_url", "SEO_BASE_URL")
 	viper.BindEnv("seo.google_credentials_file", "SEO_GOOGLE_CREDENTIALS_FILE")
+	for _, field := range []string{"public_api_url", "embedding_base_url", "signing_key", "db_sslmode", "enabled", "index", "inference_endpoint", "model_id", "dimensions", "min_similarity", "min_margin", "interval_seconds", "batch_size"} {
+		viper.BindEnv("topic_semantics."+field, "TOPIC_SEMANTICS_"+strings.ToUpper(field))
+	}
 
 	// FreeRangeNotify
 	viper.BindEnv("freerangenotify.base_url", "FRN_BASE_URL")

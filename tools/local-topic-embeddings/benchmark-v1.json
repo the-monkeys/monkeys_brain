@@ -1,0 +1,301 @@
+{
+  "name": "local-minilm-english-topic-fixtures-v1",
+  "created": "2026-11-30",
+  "description": "Handwritten English synthetic queries held out relative to four fixed prototype definitions. No fine tuning, threshold search, production representativeness or absence from pretraining claimed.",
+  "thresholds": {
+    "minimum_similarity": 0.35,
+    "minimum_margin": 0.08
+  },
+  "prototypes": [
+    {
+      "id": "ai",
+      "text": "Artificial intelligence models: neural networks, language models, machine learning, training data, inference and evaluation of computer models."
+    },
+    {
+      "id": "fashion",
+      "text": "Fashion models: people posing for clothing advertisements, runway modeling, fashion shows, garments, styling and designer collections."
+    },
+    {
+      "id": "math",
+      "text": "Mathematical models and mathematics: equations, probability, statistical models, geometric proofs, differential equations, calculus and abstract quantities."
+    },
+    {
+      "id": "programming",
+      "text": "Computer programming: writing software code, debugging Python or Go, algorithms, unit tests, HTTP APIs, SQL queries and software development."
+    }
+  ],
+  "examples": [
+    {
+      "id": "ai-en-1",
+      "kind": "clear",
+      "language": "en",
+      "label": "ai",
+      "text": "An attention network predicts the next token after being trained on a text corpus."
+    },
+    {
+      "id": "ai-en-2",
+      "kind": "clear",
+      "language": "en",
+      "label": "ai",
+      "text": "A hospital evaluates a deep learning classifier for detecting tumors in scans."
+    },
+    {
+      "id": "ai-en-3",
+      "kind": "clear",
+      "language": "en",
+      "label": "ai",
+      "text": "Researchers compare fine tuning with retrieval augmented generation for chatbots."
+    },
+    {
+      "id": "ai-en-4",
+      "kind": "clear",
+      "language": "en",
+      "label": "ai",
+      "text": "Gradient descent reduces the loss of a neural model during training."
+    },
+    {
+      "id": "ai-en-5",
+      "kind": "clear",
+      "language": "en",
+      "label": "ai",
+      "text": "The language model hallucinates citations, so its generated answers need evaluation."
+    },
+    {
+      "id": "ai-en-6",
+      "kind": "clear",
+      "language": "en",
+      "label": "ai",
+      "text": "A computer vision model is trained on labeled pictures to recognize road signs."
+    },
+    {
+      "id": "ai-en-7",
+      "kind": "clear",
+      "language": "en",
+      "label": "ai",
+      "text": "The neural model runs inference on a CPU after its weights are quantized."
+    },
+    {
+      "id": "ai-en-8",
+      "kind": "clear",
+      "language": "en",
+      "label": "ai",
+      "text": "A machine learning model overfits the training dataset and fails on unseen examples."
+    },
+    {
+      "id": "fashion-en-1",
+      "kind": "clear",
+      "language": "en",
+      "label": "fashion",
+      "text": "The fashion model walks the runway wearing a designer's new spring collection."
+    },
+    {
+      "id": "fashion-en-2",
+      "kind": "clear",
+      "language": "en",
+      "label": "fashion",
+      "text": "A photographer books a model to pose in a clothing catalogue."
+    },
+    {
+      "id": "fashion-en-3",
+      "kind": "clear",
+      "language": "en",
+      "label": "fashion",
+      "text": "The modeling agency selects faces for a luxury handbag campaign."
+    },
+    {
+      "id": "fashion-en-4",
+      "kind": "clear",
+      "language": "en",
+      "label": "fashion",
+      "text": "Designers cast runway models for a show featuring tailored jackets and evening gowns."
+    },
+    {
+      "id": "fashion-en-5",
+      "kind": "clear",
+      "language": "en",
+      "label": "fashion",
+      "text": "She practices posing and walking in heels before her first fashion modeling audition."
+    },
+    {
+      "id": "fashion-en-6",
+      "kind": "clear",
+      "language": "en",
+      "label": "fashion",
+      "text": "The magazine cover features a model in a hand stitched couture dress."
+    },
+    {
+      "id": "fashion-en-7",
+      "kind": "clear",
+      "language": "en",
+      "label": "fashion",
+      "text": "A commercial fashion model wears matching shoes and accessories for a studio shoot."
+    },
+    {
+      "id": "fashion-en-8",
+      "kind": "clear",
+      "language": "en",
+      "label": "fashion",
+      "text": "The model changes outfits backstage between appearances at the fashion show."
+    },
+    {
+      "id": "math-en-1",
+      "kind": "clear",
+      "language": "en",
+      "label": "math",
+      "text": "A mathematical model uses differential equations to describe population growth."
+    },
+    {
+      "id": "math-en-2",
+      "kind": "clear",
+      "language": "en",
+      "label": "math",
+      "text": "The class proves that the sum of angles in a triangle is constant."
+    },
+    {
+      "id": "math-en-3",
+      "kind": "clear",
+      "language": "en",
+      "label": "math",
+      "text": "A probability model describes repeated coin tosses and expected outcomes."
+    },
+    {
+      "id": "math-en-4",
+      "kind": "clear",
+      "language": "en",
+      "label": "math",
+      "text": "Students solve simultaneous linear equations using matrix elimination."
+    },
+    {
+      "id": "math-en-5",
+      "kind": "clear",
+      "language": "en",
+      "label": "math",
+      "text": "A statistical model estimates uncertainty using confidence intervals and probability distributions."
+    },
+    {
+      "id": "math-en-6",
+      "kind": "clear",
+      "language": "en",
+      "label": "math",
+      "text": "The mathematician derives an equation for the area enclosed by a curve."
+    },
+    {
+      "id": "math-en-7",
+      "kind": "clear",
+      "language": "en",
+      "label": "math",
+      "text": "A geometry proof compares similar triangles and the ratios of their sides."
+    },
+    {
+      "id": "math-en-8",
+      "kind": "clear",
+      "language": "en",
+      "label": "math",
+      "text": "A mathematical model relates spring displacement to force through a linear equation."
+    },
+    {
+      "id": "programming-en-1",
+      "kind": "clear",
+      "language": "en",
+      "label": "programming",
+      "text": "A Go service deadlocks because two goroutines acquire mutexes in opposite order."
+    },
+    {
+      "id": "programming-en-2",
+      "kind": "clear",
+      "language": "en",
+      "label": "programming",
+      "text": "This Python function raises a type error when a list is passed instead of a string."
+    },
+    {
+      "id": "programming-en-3",
+      "kind": "clear",
+      "language": "en",
+      "label": "programming",
+      "text": "How do I create a unit test for an HTTP request handler?"
+    },
+    {
+      "id": "programming-en-4",
+      "kind": "clear",
+      "language": "en",
+      "label": "programming",
+      "text": "The developer adds a database index to speed up SQL queries."
+    },
+    {
+      "id": "programming-en-5",
+      "kind": "clear",
+      "language": "en",
+      "label": "programming",
+      "text": "A compiler rejects the code because a closing bracket is missing."
+    },
+    {
+      "id": "programming-en-6",
+      "kind": "clear",
+      "language": "en",
+      "label": "programming",
+      "text": "The programmer refactors a recursive algorithm and adds regression tests."
+    },
+    {
+      "id": "programming-en-7",
+      "kind": "clear",
+      "language": "en",
+      "label": "programming",
+      "text": "An API handler validates JSON fields before executing a database query."
+    },
+    {
+      "id": "programming-en-8",
+      "kind": "clear",
+      "language": "en",
+      "label": "programming",
+      "text": "The software patch fixes a null pointer exception in the application's source code."
+    },
+    {
+      "id": "audit-en-1",
+      "kind": "ambiguous",
+      "language": "en",
+      "text": "Tell me more about this model."
+    },
+    {
+      "id": "audit-en-2",
+      "kind": "ambiguous",
+      "language": "en",
+      "text": "The model changed yesterday."
+    },
+    {
+      "id": "audit-en-3",
+      "kind": "ambiguous",
+      "language": "en",
+      "text": "I want the latest update and more information."
+    },
+    {
+      "id": "audit-en-4",
+      "kind": "ambiguous",
+      "language": "en",
+      "text": "Which model should I choose?"
+    },
+    {
+      "id": "audit-en-5",
+      "kind": "mixed",
+      "language": "en",
+      "text": "The fashion agency hires runway models and also trains neural network models to recommend clothing."
+    },
+    {
+      "id": "audit-en-6",
+      "kind": "mixed",
+      "language": "en",
+      "text": "The tutorial explains differential equation models and then debugging a Python web API."
+    },
+    {
+      "id": "audit-en-7",
+      "kind": "mixed",
+      "language": "en",
+      "text": "A fashion model poses for a magazine while the article also explains a new language model's neural architecture."
+    },
+    {
+      "id": "audit-en-8",
+      "kind": "mixed",
+      "language": "en",
+      "text": "The course combines probability model proofs with software unit testing and HTTP request handlers."
+    }
+  ]
+}

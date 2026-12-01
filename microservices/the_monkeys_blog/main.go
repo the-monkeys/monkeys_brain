@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_blog/internal/scheduler"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_blog/internal/seo"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_blog/internal/services"
+	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_blog/internal/topicenrichment"
 
 	grouppb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_group/pb"
 	"google.golang.org/grpc"
@@ -69,6 +71,20 @@ func main() {
 
 	seoManager := seo.NewSEOManager(logg, cfg)
 	blogService := services.NewBlogService(osClient, seoManager, logg, cfg, qConn)
+	stopTopicSemantics := func() {}
+	if cfg.TopicSemantics.Enabled {
+		if source, ok := osClient.(topicenrichment.Source); ok {
+			stop, activationErr := topicenrichment.Start(context.Background(), cfg, source, logg)
+			if activationErr != nil {
+				logg.Warnw("topic enrichment not activated", "reason", activationErr)
+			} else {
+				stopTopicSemantics = stop
+			}
+		} else {
+			logg.Warn("topic enrichment storage is unavailable")
+		}
+	}
+	defer stopTopicSemantics()
 
 	groupsAddr := fmt.Sprintf("%s:%d", cfg.Microservices.TheMonkeysGroups, cfg.Microservices.GroupsPort)
 	groupsConn, err := grpc.NewClient(groupsAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -89,6 +105,7 @@ func main() {
 		signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 		<-sigChan
 		logg.Info("Received shutdown signal, stopping scheduler...")
+		stopTopicSemantics()
 		blogScheduler.Stop()
 	}()
 

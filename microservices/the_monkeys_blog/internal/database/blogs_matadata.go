@@ -64,11 +64,15 @@ var editorialMetadataFields = []string{"canonical_slug", "seo_description", "con
 
 // withOptionalMetadataSource leaves the existing base projection intact.
 func withOptionalMetadataSource(base ...string) []string {
-	return append(append(base, aiMetadataFields...), editorialMetadataFields...)
+	fields := append(append(append([]string{}, base...), aiMetadataFields...), editorialMetadataFields...)
+	// Fetch the exact same context used by semantic revision hashing; this does
+	// not expose blocks/flags in the metadata response.
+	return append(fields, topicSemanticSourceFields...)
 }
 
 // Missing optional fields stay absent on legacy responses.
 func addOptionalMetadata(dst, src map[string]interface{}) {
+	addTopicSemanticMetadata(dst, src)
 	for _, fields := range [][]string{aiMetadataFields, editorialMetadataFields} {
 		for _, field := range fields {
 			if value, ok := src[field]; ok {

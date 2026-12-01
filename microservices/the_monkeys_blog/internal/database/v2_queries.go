@@ -10,6 +10,7 @@ import (
 
 	"github.com/elastic/go-elasticsearch/v8/esapi"
 	"github.com/the-monkeys/the_monkeys/common/audience"
+	"github.com/the-monkeys/the_monkeys/common/topicsemantics"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_blog/internal/constants"
 	"github.com/the-monkeys/the_monkeys/searchdoc"
 )
@@ -21,7 +22,7 @@ func (es *elasticsearchStorage) SaveBlog(ctx context.Context, blog map[string]in
 	// (title/summary/body/tags). This runs on every write so the v3
 	// alias receives a self-contained, search-ready document without
 	// any cross-shard joins at query time.
-	blog = searchdoc.Apply(blog)
+	blog = searchdoc.Apply(topicsemantics.SanitizeAuthorInput(blog))
 
 	req := esapi.IndexRequest{
 		Index:      constants.ElasticsearchBlogIndex,
@@ -60,6 +61,10 @@ func (es *elasticsearchStorage) SaveBlog(ctx context.Context, blog map[string]in
 // values (including an empty group slug) and the caller's map unchanged.
 func (es *elasticsearchStorage) preserveMissingDraftScope(ctx context.Context, blog map[string]interface{}, write *esapi.IndexRequest) error {
 	fields := append([]string{"group_slug", "audience"}, editorialMetadataFields...)
+	draftWrite, _ := blog["is_draft"].(bool)
+	if draftWrite {
+		fields = append(fields, "is_draft", "is_archived", "is_scheduled", "schedule_time", "timezone")
+	}
 	missing := false
 	for _, field := range fields {
 		if _, supplied := blog[field]; !supplied {
@@ -67,7 +72,7 @@ func (es *elasticsearchStorage) preserveMissingDraftScope(ctx context.Context, b
 			break
 		}
 	}
-	if !missing {
+	if !missing && !draftWrite {
 		return nil
 	}
 	read := esapi.GetRequest{
@@ -98,6 +103,18 @@ func (es *elasticsearchStorage) preserveMissingDraftScope(ctx context.Context, b
 	}
 	if saved.Source == nil || saved.SeqNo == nil || saved.PrimaryTerm == nil {
 		return fmt.Errorf("saved draft scope or version is missing")
+	}
+	if draftWrite {
+		if saved.Source["is_draft"] == false || saved.Source["is_draft"] == "false" || saved.Source["is_draft"] == "False" || saved.Source["is_archived"] == true {
+			return fmt.Errorf("blog must be moved to draft before editing")
+		}
+		// Editing a scheduled draft must not silently remove or change its schedule.
+		// Scheduling and cancellation use their dedicated lifecycle endpoints.
+		for _, key := range []string{"is_scheduled", "schedule_time", "timezone"} {
+			if value, exists := saved.Source[key]; exists {
+				blog[key] = value
+			}
+		}
 	}
 	for _, key := range fields {
 		if _, supplied := blog[key]; !supplied {
