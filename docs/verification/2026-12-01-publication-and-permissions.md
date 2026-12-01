@@ -1,4 +1,4 @@
-# Publication and permission regressions — 1 December 2026
+# Publication and permission regressions â€” 1 December 2026
 
 This report covers the current semantic-topic branches and restored local data.
 It is not a production deployment or a claim of complete security certification.
