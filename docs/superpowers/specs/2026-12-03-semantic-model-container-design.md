@@ -14,7 +14,8 @@ assets in the image; runtime must not download files. Log neither request text
 nor exception contents. Run as non-root with a read-only root filesystem and
 explicit CPU/memory/process limits.
 
-Add a narrowly scoped Compose override on the existing application network,
+Wire the model into the existing single root Compose file and the existing
+workflow-generated registry configuration,
 without a published model port or changes to PostgreSQL, Elasticsearch, MinIO,
 queues, user content or other products. Wire the existing blog inference adapter
 to that private service. Add a GitHub image workflow and package the existing

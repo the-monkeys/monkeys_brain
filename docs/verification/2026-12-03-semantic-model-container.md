@@ -3,9 +3,11 @@
 ## Delivered behavior
 
 The original release could call a model but did not deploy one. This follow-up
-adds a private Linux amd64 model image and Compose integration, shares the pinned
-encoder with the old local helper, packages the definition CLI in the blog image,
-and provides enabled dev/production and explicit disabled rollback instructions.
+adds a private Linux amd64 model service directly to the existing root Compose
+file and workflow-generated registry configuration, shares the pinned encoder
+with the local helper, and packages the definition CLI in the blog image.
+Development uses the normal single-file Compose command; classification and
+rollback are controlled by the existing private environment flag.
 No dev or production server was accessed or changed for this verification.
 
 ## Container checks
@@ -47,15 +49,21 @@ exhaustive roles/permissions certification or a production-content quality revie
   blog `internal/topicenrichment`, and blog `cmd/topic-senses`.
 - Installed CLI configuration regression reproduced the source-root failure
   before the fix and passed after explicit environment mode was added.
-- Enabled and disabled Compose configurations validated against a synthetic base.
-  The original blog network was retained, the private model port was unpublished,
-  and model health was not made a prerequisite for ordinary blog startup.
+- Actual root Compose startup passed: the model became healthy and an HTTP probe
+  using the blog service network/environment received valid model metadata and
+  a finite 384D embedding. The probe used an existing image as an HTTP client; it
+  did not start a second model or the full backend stack.
+- Root plus workflow-generated registry configuration validated with no duplicate
+  service/container names. The blog retained its application network, the model
+  had no host port, and model health did not block ordinary blog startup.
+- Fixture-only image/subnet selection and a separate project directory isolated
+  the Compose test; the real checkout private `.env` was never overwritten.
 
 ## Independent review and corrections
 
 One independent whole-branch review requested changes. All nine findings were
 addressed: installed CLI environment loading, pinned NumPy in CI, nonblocking blog
-startup, truthful model readiness/recovery, explicit disabled rollback, PostgreSQL
+startup, truthful model readiness/recovery, environment-flag rollback, PostgreSQL
 TLS/loopback instructions and startup waiting, publishing the exact tested image,
 owned fixture-volume cleanup, and inspection of stderr for input-log checks.
 The readiness fixes were verified RED→GREEN; the CLI failed both its native
@@ -66,6 +74,22 @@ an administration image (small blog-image size increase); use an explicitly
 verified unused test subnet after Docker exhausted default pools (no network
 pruning); follow the owner's immediate implementation instruction in an isolated
 branch, with independent review before release. No code-review minors deferred.
+
+
+### Correction to the first Compose delivery
+
+The first PR version put model wiring only in additional Compose overrides. That
+was insufficient for the owner's existing single-root-file development workflow;
+the earlier worker test used direct disposable Docker fixtures. The correction
+puts the model and private blog network in root `docker-compose.yml` and the
+existing registry generator. Both added override files were removed. The actual
+Compose startup/private-network inference test above now guards this requirement
+in CI. Example Groups/Discussions ports and public model settings are active,
+while actual private environment files are unchanged.
+
+A targeted read-only review also checked this correction. The verifier's temporary
+environment now lives only under its own fixture project, model names are scoped
+by Compose project, and rollback uses the normal `.env` flag with no extra file.
 
 ## Failures and cleanup
 

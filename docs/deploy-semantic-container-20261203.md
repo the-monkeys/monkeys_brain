@@ -21,9 +21,15 @@ Pin its verified published digest in the private environment. Use the matching
 new blog image, which now contains the `topic-senses` administration executable.
 The previous pulled blog images do not contain that new executable.
 
-Update the release's migration files and copy `deploy/topic-semantics.compose.yml`
-to the server alongside its existing deployment files. Do not replace the
-server's private Compose configuration with the repository's development stack.
+Update the release's migration files and Compose definitions. Both the root
+`docker-compose.yml` and the workflow-generated `docker-compose.registry.yml`
+now contain `the_monkeys_embeddings` and the blog's private model network.
+Development uses the existing single root Compose file; there is no additional
+semantic Compose file.
+For a custom server Compose file, merge that model service/private blog network
+into the existing file; pulling images does not update Compose files. Preserve
+the server's existing infrastructure and host PostgreSQL connection. Do not replace production infrastructure with the development PostgreSQL
+container definition.
 Take backups and record current image pins/configuration before changes.
 
 The repository migration runner bind-mounts `./schema:/migrations`: pulling
@@ -72,26 +78,32 @@ the real server connection; Docker versus host installation does not decide TLS.
 
 ## 3. Use the existing Compose project and files
 
-Append the supplied override LAST to your current server Compose command. For
-example only, if the server currently uses these two files:
+For development, use the existing single root `docker-compose.yml` and private
+`.env` in the repository directory. No extra `-f` file or profile is required:
 
 ```bash
-dc() {
-  docker compose --env-file .env \
-    -f docker-compose.yml -f docker-compose.registry.yml \
-    -f deploy/topic-semantics.compose.yml "$@"
-}
-dc config --quiet
-dc config --services
-dc config --images
+docker compose config --quiet
+docker compose config --services
+docker compose up -d
 ```
 
-Keep the existing project name and all actual existing overrides. Do not add a
-second user-service definition: repository root uses `the_monkeys_user`, while
-the generated registry example uses `the_monkeys_users`; retain the server's
-working identity. Validate the final blog retains its original application
-networks plus `topic-model-private`. Do not publish a model host port or route it
-through the public reverse proxy. The override's private network is internal.
+`the_monkeys_embeddings` is part of that normal service set. Its container starts
+with the stack; `TOPIC_SEMANTICS_ENABLED` controls whether the blog worker classifies
+articles. For the service-scoped commands below, `dc` simply means the same command:
+
+```bash
+dc() { docker compose "$@"; }
+```
+
+Keep the existing project name and private environment. The workflow's existing
+registry deployment artifact also contains the model and uses the same
+`the_monkeys_user` service key as root Compose. If production uses a customized
+single image-based file, update that file's model service and private blog network
+while preserving its host PostgreSQL and other existing services. Pulling images
+alone does not change Compose definitions.
+
+The blog retains its application network and gains `topic-model-private`. The
+model has no host port or public reverse-proxy route; its network is internal.
 
 The blog keeps its existing startup dependencies and does not wait for the model
 to become healthy; an unavailable model must not block ordinary publishing or
@@ -198,18 +210,16 @@ IDs. Review/calibrate the two quality cutoffs before production activation; the
 dev trial settings are not a measured guarantee. Repeat preservation and privacy
 checks against production. No dev/prod deployment is performed by this document.
 
-For rollback, first set `TOPIC_SEMANTICS_ENABLED=false` in the private server
-environment. Append the supplied disabled override LAST so it wins over the
-enabled override, then recreate only the blog and verify its actual flag:
+For rollback, set `TOPIC_SEMANTICS_ENABLED=false` in the existing private `.env`,
+recreate only the blog, and verify its actual flag before stopping the model:
 
 ```bash
-dc -f deploy/topic-semantics-disabled.compose.yml up -d --no-deps --no-build --force-recreate the_monkeys_blog
+dc up -d --no-deps --no-build --force-recreate the_monkeys_blog
 dc exec -T the_monkeys_blog sh -c 'test "$TOPIC_SEMANTICS_ENABLED" = false'
 dc stop the_monkeys_embeddings
 ```
 
-Retain the disabled override for subsequent starts until reactivation is reviewed.
-Restore previous application image pins if needed. Removing the enabled override
-alone is insufficient while the base service's private `.env` still says true.
+No rollback Compose override is needed. Restore previous application image pins
+if required. The flag stays false on subsequent starts until explicitly enabled.
 Keep additive DB rows, the separate index and authored data; do not delete
 volumes, rewrite article content or run whole-stack `down`.

@@ -13,8 +13,9 @@ on:
       - common/topicvectors/**
       - scripts/verify-topic-embeddings-container.py
       - scripts/verify-topic-semantics-enabled.py
-      - deploy/topic-semantics.compose.yml
-      - deploy/topic-semantics-disabled.compose.yml
+      - scripts/verify-topic-embeddings-compose.py
+      - docker-compose.yml
+      - .github/workflows/build-and-push.yml
       - .github/workflows/topic-embeddings.yml
   workflow_dispatch:
 
@@ -64,6 +65,8 @@ jobs:
           cache-to: type=gha,scope=topic-embeddings,mode=max
       - name: Verify real model in container
         run: python scripts/verify-topic-embeddings-container.py --image monkeys-topic-embeddings:verify
+      - name: Verify default Compose startup and blog-to-model network
+        run: python scripts/verify-topic-embeddings-compose.py --image monkeys-topic-embeddings:verify
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod

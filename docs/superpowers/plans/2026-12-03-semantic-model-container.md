@@ -6,7 +6,7 @@
 
 **Architecture:** Share the pinned encoder with the local helper. Serve inference
 through one bounded private WSGI process, publish a verified image and wire the
-existing blog adapter through a service-scoped Compose override.
+existing blog adapter through the existing root Compose service/network definitions.
 
 **Tech Stack:** Python, ONNX Runtime, Waitress, Docker Compose, existing Go CLI.
 
@@ -43,7 +43,8 @@ existing inference metadata and POST response shapes remain compatible.
 ### Task 2: image, private Compose integration and release tooling
 
 **Files:** microservices/the_monkeys_embeddings/Dockerfile and requirements lock;
-deploy/topic-semantics.compose.yml; .github/workflows/topic-embeddings.yml;
+docker-compose.yml; .github/workflows/build-and-push.yml;
+.github/workflows/topic-embeddings.yml;
 microservices/the_monkeys_blog/Dockerfile; deployment documentation.
 
 **Interfaces:** private model metadata/inference endpoint; existing topic-senses CLI.
