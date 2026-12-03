@@ -166,6 +166,8 @@ func RegisterBlogRouter(router *gin.Engine, cfg *config.Config, authClient *auth
 	// Public APIs
 	{
 		routesV2.GET("/homepage", rateLimiter, blogClient.GetHomepageBlogs)
+		routesV2.GET("/topic-feed", rateLimiter, blogClient.GetTopicPage)
+		routesV2.POST("/topic-feed", rateLimiter, blogClient.GetTopicPage)
 		routesV2.POST("/meta-feed", rateLimiter, blogClient.GetFeedPostsMeta)
 		routesV2.GET("/meta-feed", rateLimiter, blogClient.GetsMetaFeed)
 		// Get all blogs

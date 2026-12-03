@@ -97,7 +97,7 @@ func (f registryFixture) exec(t *testing.T, q string, args ...any) {
 }
 func (f registryFixture) migrate(t *testing.T, direction string) {
 	t.Helper()
-	q, err := os.ReadFile(filepath.Join("..", "..", "schema", "000027_topic_senses."+direction+".sql"))
+	q, err := os.ReadFile(filepath.Join("..", "..", "schema", "000026_topic_senses."+direction+".sql"))
 	if err != nil {
 		t.Fatal(err)
 	}

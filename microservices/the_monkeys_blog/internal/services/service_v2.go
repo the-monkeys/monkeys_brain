@@ -566,6 +566,9 @@ func (blog *BlogService) MetaGetFeedBlogs(req *pb.BlogListReq, stream pb.BlogSer
 }
 
 func (blog *BlogService) GetBlogsMetadata(req *pb.BlogListReq, stream pb.BlogService_GetBlogsMetadataServer) error {
+	if topicPageRequested(stream.Context()) {
+		return blog.getTopicPage(req, stream)
+	}
 	if homepageRequested(stream.Context()) {
 		return blog.getHomepageMetadata(req, stream)
 	}

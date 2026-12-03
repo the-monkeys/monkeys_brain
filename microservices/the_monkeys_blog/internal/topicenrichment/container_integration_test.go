@@ -88,7 +88,7 @@ func TestEnabledWorkerWithContainerModel(t *testing.T) {
 	if _, err := db.Exec("CREATE TABLE topics(id INTEGER PRIMARY KEY, description TEXT NOT NULL, category TEXT NOT NULL); INSERT INTO topics VALUES(1,'model','General')"); err != nil {
 		t.Fatal(err)
 	}
-	migration, err := os.ReadFile("../../../../schema/000027_topic_senses.up.sql")
+	migration, err := os.ReadFile("../../../../schema/000026_topic_senses.up.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
