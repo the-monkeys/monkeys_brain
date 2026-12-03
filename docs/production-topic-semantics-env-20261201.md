@@ -1,5 +1,10 @@
 # Production topic-semantic configuration — 1 December 2026
 
+Update, 3 December: the missing private model container is now delivered by the
+follow-up change. Use [the enabled container deployment guide](deploy-semantic-container-20261203.md)
+for that provider and its exact Compose settings. The historical provisioning
+gap below describes the original release; quality cutoffs still require review.
+
 ## What enabling the flag does
 
 These are private backend settings used by the blog service. Setting enabled=true

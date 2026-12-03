@@ -1,0 +1,12 @@
+**
+!common/
+!common/topicembeddings/
+!common/topicembeddings/model.py
+!microservices/
+!microservices/the_monkeys_embeddings/
+!microservices/the_monkeys_embeddings/app.py
+!microservices/the_monkeys_embeddings/requirements.lock
+!tools/
+!tools/local-topic-embeddings/
+!tools/local-topic-embeddings/prepare.py
+!tools/local-topic-embeddings/model.lock.json

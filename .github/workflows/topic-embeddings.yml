@@ -1,0 +1,92 @@
+name: Build and verify topic embedding image
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - common/topicembeddings/**
+      - microservices/the_monkeys_embeddings/**
+      - tools/local-topic-embeddings/**
+      - microservices/the_monkeys_blog/internal/topicenrichment/**
+      - common/topicsemantics/**
+      - common/topicvectors/**
+      - scripts/verify-topic-embeddings-container.py
+      - scripts/verify-topic-semantics-enabled.py
+      - scripts/verify-topic-embeddings-compose.py
+      - docker-compose.yml
+      - .github/workflows/build-and-push.yml
+      - .github/workflows/topic-embeddings.yml
+  workflow_dispatch:
+
+# Cancel superseded PR runs; keep main publications independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Contract and local-helper regression tests
+        run: |
+          python -m pip install --only-binary=:all: numpy==2.2.6
+          python -m unittest microservices.the_monkeys_embeddings.test_app -v
+          python -m unittest discover -s tools/local-topic-embeddings -p 'test_*.py' -v
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/metadata-action@v5
+        id: metadata
+        with:
+          images: ghcr.io/the-monkeys/monkeys-topic-embeddings
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+      - name: Build model image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: microservices/the_monkeys_embeddings/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: monkeys-topic-embeddings:verify
+          labels: ${{ steps.metadata.outputs.labels }}
+          cache-from: type=gha,scope=topic-embeddings
+          cache-to: type=gha,scope=topic-embeddings,mode=max
+      - name: Verify real model in container
+        run: python scripts/verify-topic-embeddings-container.py --image monkeys-topic-embeddings:verify
+      - name: Verify default Compose startup and blog-to-model network
+        run: python scripts/verify-topic-embeddings-compose.py --image monkeys-topic-embeddings:verify
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Verify enabled worker with disposable PostgreSQL and Elasticsearch
+        env:
+          GODEBUG: goindex=0
+          GOMAXPROCS: '2'
+        run: python scripts/verify-topic-semantics-enabled.py --image monkeys-topic-embeddings:verify --execute-disposable-test
+      - name: Publish verified image
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE_TAGS: ${{ steps.metadata.outputs.tags }}
+        run: |
+          while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            docker tag monkeys-topic-embeddings:verify "$tag"
+            docker push "$tag"
+          done <<< "$IMAGE_TAGS"

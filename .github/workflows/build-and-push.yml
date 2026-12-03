@@ -13,6 +13,11 @@ on:
   release:
     types: [published]
 
+# Cancel superseded PR runs; keep main/release publications independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   REGISTRY: ghcr.io
   NAMESPACE: ${{ github.repository_owner }}
@@ -182,11 +187,35 @@ jobs:
                 timeout: 10s
                 retries: 3
 
+            the_monkeys_embeddings:
+              image: ${TOPIC_EMBEDDINGS_IMAGE:-ghcr.io/the-monkeys/monkeys-topic-embeddings:latest}
+              platform: linux/amd64
+              restart: unless-stopped
+              user: "1001:1001"
+              read_only: true
+              init: true
+              cap_drop: [ALL]
+              security_opt: !override [no-new-privileges:true]
+              cpus: 1.0
+              mem_limit: 256m
+              memswap_limit: 256m
+              pids_limit: 64
+              tmpfs:
+                - /tmp:rw,noexec,nosuid,size=8m
+              networks:
+                - topic-model-private
+              logging:
+                driver: json-file
+                options:
+                  max-size: "5m"
+                  max-file: "2"
+
             the_monkeys_blog:
               container_name: "the-monkeys-blog"
               image: ghcr.io/the-monkeys/monkeys-blog:latest
               networks:
                 - monkeys-network
+                - topic-model-private
               depends_on:
                 - rabbitmq
                 - elasticsearch-node1
@@ -212,7 +241,7 @@ jobs:
                 - .env
               user: "1001:1001"
 
-            the_monkeys_users:
+            the_monkeys_user:
               container_name: "the-monkeys-user"
               image: ghcr.io/the-monkeys/monkeys-user:latest
               networks:
@@ -318,6 +347,8 @@ jobs:
               user: "1001:1001"
 
           networks:
+            topic-model-private:
+              internal: true
             monkeys-network:
               driver: bridge
 
@@ -343,6 +374,7 @@ jobs:
           echo "• ghcr.io/${{ github.repository_owner }}/monkeys-gateway:latest"
           echo "• ghcr.io/${{ github.repository_owner }}/monkeys-ai-engine:latest"
           echo "• ghcr.io/${{ github.repository_owner }}/monkeys-blog:latest"
+          echo "• ghcr.io/${{ github.repository_owner }}/monkeys-topic-embeddings:latest"
           echo "• ghcr.io/${{ github.repository_owner }}/monkeys-auth:latest"
           echo "• ghcr.io/${{ github.repository_owner }}/monkeys-user:latest"
           echo "• ghcr.io/${{ github.repository_owner }}/monkeys-notification:latest"

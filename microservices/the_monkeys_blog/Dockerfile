@@ -25,7 +25,10 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOMAXPROCS=1 go build \
     -ldflags='-w -s -extldflags "-static"' \
-    -o blog-service ./microservices/the_monkeys_blog/main.go
+    -o blog-service ./microservices/the_monkeys_blog/main.go && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOMAXPROCS=1 go build \
+    -ldflags='-w -s -extldflags "-static"' \
+    -o topic-senses ./microservices/the_monkeys_blog/cmd/topic-senses
 
 # Download grpc_health_probe during build
 RUN wget -qO /tmp/grpc_health_probe https://github.com/grpc-ecosystem/grpc-health-probe/releases/download/v0.4.25/grpc_health_probe-linux-amd64 && \
@@ -45,7 +48,9 @@ RUN apk --no-cache add ca-certificates tzdata && \
 WORKDIR /app
 
 # Copy the binary and health probe from builder stage
+ENV TOPIC_SENSES_CONFIG_MODE=environment
 COPY --from=builder /app/blog-service .
+COPY --from=builder /app/topic-senses /usr/local/bin/topic-senses
 COPY --from=builder /tmp/grpc_health_probe /usr/local/bin/grpc_health_probe
 
 # Change ownership to non-root user

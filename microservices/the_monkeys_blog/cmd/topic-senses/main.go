@@ -187,6 +187,15 @@ func (mappingOnlyDoer) Do(*http.Request) (*http.Response, error) {
 }
 
 func loadRootConfig() (*config.Config, error) {
+	// Installed images contain binaries, not a source checkout. This explicit
+	// mode uses the same environment loader as the application; the default
+	// developer command still discovers and loads the repository root .env.
+	if mode := os.Getenv("TOPIC_SENSES_CONFIG_MODE"); mode != "" {
+		if mode != "environment" {
+			return nil, errors.New("invalid topic-senses configuration mode")
+		}
+		return config.GetConfig()
+	}
 	current, err := os.Getwd()
 	if err != nil {
 		return nil, err

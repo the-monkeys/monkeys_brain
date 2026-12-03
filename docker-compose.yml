@@ -388,6 +388,33 @@ services:
       retries: 3
       start_period: 15s
 
+  the_monkeys_embeddings:
+    image: ${TOPIC_EMBEDDINGS_IMAGE:-ghcr.io/the-monkeys/monkeys-topic-embeddings:latest}
+    build:
+      <<: *build-safe
+      context: .
+      dockerfile: microservices/the_monkeys_embeddings/Dockerfile
+    platform: linux/amd64
+    restart: unless-stopped
+    user: "1001:1001"
+    read_only: true
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 1.0
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 64
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=8m
+    networks:
+      - topic-model-private
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
   the_monkeys_blog:
     container_name: "the-monkeys-blog"
     build:
@@ -400,6 +427,7 @@ services:
     # dockerfile: microservices/the_monkeys_blog/Dockerfile.distroless
     networks:
       - monkeys-network
+      - topic-model-private
     depends_on:
       - rabbitmq
       - db-migrations
@@ -663,6 +691,8 @@ services:
       start_period: 15s
 
 networks:
+  topic-model-private:
+    internal: true
   monkeys-network:
     driver: bridge
 
