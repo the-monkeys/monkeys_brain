@@ -91,6 +91,15 @@ A targeted read-only review also checked this correction. The verifier's tempora
 environment now lives only under its own fixture project, model names are scoped
 by Compose project, and rollback uses the normal `.env` flag with no extra file.
 
+The first root-Compose CI run exposed a version difference: Linux Compose 5.1.3
+rejected duplicate `security_opt` entries when merging the root and generated
+registry definitions, while local Compose 5.6.1 accepted the merge. Reproducing
+with the checksum-verified Linux 5.1.3 executable confirmed that cause. The
+registry generator now explicitly replaces that list with `!override`; both
+standalone and merged configurations retain exactly one `no-new-privileges`
+option. Superseded PR runs are cancelled in the three build/check workflows;
+non-PR publications and checks use independent concurrency groups.
+
 ## Failures and cleanup
 
 Initial local tests encountered a sandbox loopback denial and were rerun with

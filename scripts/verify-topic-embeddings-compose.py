@@ -74,6 +74,7 @@ def main():
             model = config['services']['the_monkeys_embeddings']
             blog = config['services']['the_monkeys_blog']
             assert not model.get('ports') and model['read_only'] and model['user']=='1001:1001'
+            assert model['security_opt']==['no-new-privileges:true']
             assert set(blog['networks'])=={'monkeys-network','topic-model-private'}
             assert blog['environment']['TOPIC_SEMANTICS_EMBEDDING_BASE_URL']=='http://the_monkeys_embeddings:19259'
             assert blog['environment']['TOPIC_SEMANTICS_MODEL_ID']==model_id
