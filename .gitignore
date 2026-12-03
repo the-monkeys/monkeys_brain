@@ -11,6 +11,10 @@
 # Output of the go coverage tool, specifically when used with LiteIDE
 *.out
 
+# Generated Python bytecode for model services and verification tools.
+__pycache__/
+*.pyc
+
 # Dependency directories (remove the comment below to include it)
 # vendor/
 

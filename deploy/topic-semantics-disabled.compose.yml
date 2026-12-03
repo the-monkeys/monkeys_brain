@@ -1,0 +1,5 @@
+# Append LAST to disable the optional worker while retaining model service identity.
+services:
+  the_monkeys_blog:
+    environment:
+      TOPIC_SEMANTICS_ENABLED: "false"

@@ -1,5 +1,10 @@
 # Production deployment: user journeys and semantic topics — 1 December 2026
 
+Update, 3 December: a follow-up change supplies the missing model image, private
+Compose service and packaged operator CLI. Follow [the enabled container guide](deploy-semantic-container-20261203.md)
+for that deployment. The original release's missing-artifact statements below
+are historical; its storage-preservation requirements remain applicable.
+
 This is an operator runbook for the current release source, not a record of a
 production deployment. No production credentials, database writes, model downloads,
 or infrastructure changes were used to prepare it. Codex raises the backend and frontend PRs; the owner reviews and merges them. Keep the paid-organizations stash outside this release.
