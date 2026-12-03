@@ -114,6 +114,10 @@ created by this engineering task. No traffic, ranking or revenue guarantee is ma
 
 ## Operator next step
 
+Delivery is tracked in [the backend PR](https://github.com/the-monkeys/monkeys_brain/pull/454),
+created by GorillaGigabytes. GitHub verification status is reported on that PR;
+this local report does not assert a production deployment.
+
 Review and merge the backend PR when ready, wait for the verified image publish
 workflows, and follow [the enabled container deployment guide](../deploy-semantic-container-20261203.md).
 The existing frontend semantic/publishing PR must also be reviewed/merged before

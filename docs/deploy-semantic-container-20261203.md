@@ -159,8 +159,9 @@ The existing operator CLI intentionally requires TLS for a non-loopback
 PostgreSQL address. Therefore the container-to-server `--apply` command above
 needs a working TLS connection, even if the dev worker uses a different permitted
 mode. For an isolated non-TLS dev database, run the packaged Linux CLI on the host
-with the existing protected environment-loading process and an explicit loopback
-database address. The CLI also supports a Linux host-network container with that
+with the existing protected environment-loading process, set
+`TOPIC_SENSES_CONFIG_MODE=environment`, and use an explicit loopback database
+address. The CLI also supports a Linux host-network container with that
 loopback configuration. Preserve this guard; do not disable it to reach a remote
 plaintext database. Mapping and offline dry runs make no database connection.
 

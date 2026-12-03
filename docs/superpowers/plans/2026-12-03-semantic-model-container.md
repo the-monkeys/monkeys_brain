@@ -58,4 +58,4 @@ microservices/the_monkeys_blog/Dockerfile; deployment documentation.
 - [x] Exercise the actual enabled worker against isolated Monkeys-only data.
 - [x] Verify classification, abstention and preservation; record quality limitations.
 - [x] Review the whole branch, address important failures and rerun relevant checks.
-- [ ] Commit and push with GorillaGigabytes, then create the explicitly requested PR. Never merge it.
+- [x] Commit and push with GorillaGigabytes, then create the explicitly requested PR. Never merge it.
