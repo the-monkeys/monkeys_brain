@@ -2,7 +2,6 @@ package topicenrichment
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"net"
 	"net/http"
@@ -50,7 +49,7 @@ func PostgresDSN(db config.Database, sslMode string) (string, error) {
 
 // Start is strictly opt-in and does not migrate tables, create indexes, provision
 // models, or alter publishing. Its errors are safe to log without underlying text.
-func Start(ctx context.Context, cfg *config.Config, source Source, log *zap.SugaredLogger) (func(), error) {
+func Start(ctx context.Context, cfg *config.Config, source Source, log *zap.SugaredLogger, shared ...*SQLRegistry) (func(), error) {
 	noop := func() {}
 	if cfg == nil {
 		return noop, ErrInvalid
@@ -87,36 +86,38 @@ func Start(ctx context.Context, cfg *config.Config, source Source, log *zap.Suga
 	if err != nil {
 		return noop, ErrInvalid
 	}
-	dsn, err := PostgresDSN(cfg.Postgresql.PrimaryDB, settings.DBSSLMode)
-	if err != nil {
+	if len(shared) > 1 {
 		return noop, ErrInvalid
 	}
-	pool, err := sql.Open("postgres", dsn)
-	if err != nil {
+	var registry *SQLRegistry
+	if len(shared) == 1 {
+		registry = shared[0]
+	} else {
+		registry, err = OpenSQLRegistry(cfg)
+	}
+	if err != nil || registry == nil || registry.db == nil {
 		return noop, ErrRuntimeUnavailable
 	}
-	pool.SetMaxOpenConns(2)
-	pool.SetMaxIdleConns(2)
-	pool.SetConnMaxLifetime(5 * time.Minute)
-	registry, err := NewSQLRegistry(pool)
-	if err != nil {
-		pool.Close()
-		return noop, ErrInvalid
+	closeRegistry := func() {
+		if len(shared) == 0 {
+			_ = registry.Close()
+		}
 	}
+	pool := registry.db
 	processor, err := New(guarded, registry, inference, index, topicsemantics.Thresholds{MinConfidence: settings.MinSimilarity, MinMargin: settings.MinMargin}, settings.Index+"/"+settings.InferenceEndpoint+"/"+embeddingURL)
 	if err != nil {
-		pool.Close()
+		closeRegistry()
 		return noop, ErrInvalid
 	}
 	runner, err := NewRunner(guarded, processor, settings.BatchSize)
 	if err != nil {
-		pool.Close()
+		closeRegistry()
 		return noop, ErrInvalid
 	}
 	workerCtx, cancel := context.WithCancel(ctx)
 	var stopOnce sync.Once
 	go func() {
-		defer pool.Close()
+		defer closeRegistry()
 		preflight := func(parent context.Context) error {
 			startupCtx, cancelStartup := context.WithTimeout(parent, 10*time.Second)
 			defer cancelStartup()

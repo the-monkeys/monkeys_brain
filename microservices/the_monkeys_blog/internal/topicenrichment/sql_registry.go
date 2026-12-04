@@ -12,6 +12,7 @@ import (
 
 	"github.com/lib/pq"
 	"github.com/the-monkeys/the_monkeys/common/topicregistry"
+	"github.com/the-monkeys/the_monkeys/config"
 )
 
 var ErrSourceInput = errors.New("article context cannot be classified")
@@ -20,6 +21,28 @@ type SQLRegistry struct {
 	db     *sql.DB
 	senses *topicregistry.Store
 }
+
+// OpenSQLRegistry is lazy: reads share this small pool with the optional worker
+// even when inference is disabled. It performs no migration or network I/O.
+func OpenSQLRegistry(cfg *config.Config) (*SQLRegistry, error) {
+	if cfg == nil {
+		return nil, ErrInvalid
+	}
+	dsn, err := PostgresDSN(cfg.Postgresql.PrimaryDB, cfg.TopicSemantics.DBSSLMode)
+	if err != nil {
+		return nil, err
+	}
+	pool, err := sql.Open("postgres", dsn)
+	if err != nil {
+		return nil, ErrRuntimeUnavailable
+	}
+	pool.SetMaxOpenConns(2)
+	pool.SetMaxIdleConns(2)
+	pool.SetConnMaxLifetime(5 * time.Minute)
+	return &SQLRegistry{db: pool, senses: topicregistry.NewStore(pool)}, nil
+}
+
+func (r *SQLRegistry) Close() error { return r.db.Close() }
 
 func NewSQLRegistry(db *sql.DB) (*SQLRegistry, error) {
 	if db == nil {

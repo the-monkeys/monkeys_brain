@@ -18,21 +18,55 @@ func topicSpelling(s string) string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(strings.ToLower(strings.TrimSpace(s)), "-", " ")), " ")
 }
 
+// Match the same Unicode whitespace set as strings.Fields. Lucene regexps use
+// literal whitespace here; escape sequences such as \t mean a literal t there.
+const topicWhitespace = "\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000"
+const topicSeparator = "[-" + topicWhitespace + "]"
+const topicRegexpLimit = 1000
+
+// Keep each regexp below Elasticsearch's default max_regex_length, including
+// the enclosing alternation. An overlong candidate keeps its bounded prefix;
+// the exact normalized source check still determines membership.
+func boundedTopicPattern(parts []string) string {
+	pattern := strings.Join(parts, "")
+	if len(pattern) <= topicRegexpLimit-2 {
+		return pattern
+	}
+	var prefix strings.Builder
+	for _, part := range parts {
+		if prefix.Len()+len(part)+2 > topicRegexpLimit-2 {
+			break
+		}
+		prefix.WriteString(part)
+	}
+	return prefix.String() + ".*"
+}
+
 // Quote Lucene regexp syntax, including its optional operators. Only spelling
 // variants are interchangeable; C++, C# and C are distinct author tags.
 func topicTagPattern(tag string) string {
 	words := strings.Fields(topicSpelling(tag))
+	parts := []string{topicSeparator + "*"}
 	for i, word := range words {
-		var escaped strings.Builder
-		for _, r := range word {
-			if strings.ContainsRune(`\.?+*|{}[]()"#@&~<>`, r) {
-				escaped.WriteByte('\\')
-			}
-			escaped.WriteRune(r)
+		if i > 0 {
+			parts = append(parts, topicSeparator+"+")
 		}
-		words[i] = escaped.String()
+		for _, r := range word {
+			escaped := string(r)
+			if strings.ContainsRune(`\.?+*|{}[]()"#@&~<>`, r) {
+				escaped = "\\" + escaped
+			}
+			parts = append(parts, escaped)
+		}
 	}
-	return "[ ]*" + strings.Join(words, "[ -]+") + "[ ]*"
+	return boundedTopicPattern(append(parts, topicSeparator+"*"))
+}
+
+func legacyTopicPattern(slug string) string {
+	// Slugify preserves the first ASCII letter/digit, ignoring leading symbols.
+	// Use that coarse bucket instead of an expensive per-letter automaton; the
+	// bounded scan below still requires exact source Slugify equality.
+	return "[^a-z0-9]*" + slug[:1] + ".*"
 }
 
 // GetTopicPage retains one page, not the catalogue. search_after avoids the
@@ -54,34 +88,63 @@ func (es *elasticsearchStorage) GetTopicPage(ctx context.Context, request topicf
 		return page, err
 	}
 	page.Topic = request.CursorTopic()
+	matchesSearch := request.SearchMatcher()
 	idField, tagField, senseField, err := es.topicPageFields(ctx)
 	if err != nil {
 		return page, err
 	}
 	should := []map[string]any{}
 	patterns := []string{}
-	for _, tag := range request.Tags {
-		pattern := topicTagPattern(tag)
-		if request.Slug != "" {
-			pattern = "[^a-z0-9]*"
-			for _, r := range request.Slug {
-				if r == '-' {
-					pattern += "[^a-z0-9]+"
-				} else {
-					pattern += string(r) + "[^a-z0-9 \\t\\r\\n\\f-]*"
-				}
+	wantedTags := make(map[string]bool, len(request.Tags))
+	seenPatterns := map[string]bool{}
+	queryTags := append(append([]string(nil), request.Tags...), request.SearchCandidates...)
+	for _, tag := range queryTags {
+		wantedTags[topicSpelling(tag)] = true
+		if request.Slug == "" {
+			pattern := topicTagPattern(tag)
+			if !seenPatterns[pattern] {
+				patterns = append(patterns, pattern)
+				seenPatterns[pattern] = true
 			}
-			pattern += "[^a-z0-9]*"
 		}
-		patterns = append(patterns, pattern)
+	}
+	if request.Slug != "" {
+		patterns = []string{legacyTopicPattern(request.Slug)}
 	}
 	// Keep large categories below Elasticsearch's boolean clause ceiling and
 	// each regexp automaton bounded, without dropping declared member tags.
-	for start := 0; start < len(patterns); start += 16 {
-		pattern := "(" + strings.Join(patterns[start:min(start+16, len(patterns))], "|") + ")"
+	for start := 0; start < len(patterns); {
+		end, length := start, 2
+		for end < len(patterns) && end-start < 16 {
+			added := len(patterns[end])
+			if end > start {
+				added++
+			}
+			if length+added > topicRegexpLimit {
+				break
+			}
+			length += added
+			end++
+		}
+		pattern := "(" + strings.Join(patterns[start:end], "|") + ")"
 		should = append(should, map[string]any{"regexp": map[string]any{tagField: map[string]any{"value": pattern, "case_insensitive": true}}})
+		start = end
 	}
-	filters := []map[string]any{{"bool": map[string]any{"should": should, "minimum_should_match": 1}}}
+	filters := []map[string]any{}
+	if request.Search != "" {
+		// Wildcard syntax is escaped: author input is a literal substring.
+		literal := strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`).Replace(strings.TrimSpace(request.Search))
+		should = append(should, map[string]any{"wildcard": map[string]any{tagField: map[string]any{"value": "*" + literal + "*", "case_insensitive": true}}})
+	}
+	if !request.Catalog || request.Search != "" {
+		if len(should) > 32 {
+			// Large unions spend more time compiling automata than reading a
+			// page. Keep the bounded scan and exact source membership check.
+			filters = append(filters, map[string]any{"exists": map[string]any{"field": tagField}}, map[string]any{"exists": map[string]any{"field": idField}})
+		} else {
+			filters = append(filters, map[string]any{"bool": map[string]any{"should": should, "minimum_should_match": 1}})
+		}
+	}
 	if request.Sense != "" && senseField != "" {
 		filters = append(filters, map[string]any{"term": map[string]any{senseField: request.Sense}})
 	}
@@ -138,53 +201,55 @@ func (es *elasticsearchStorage) GetTopicPage(ctx context.Context, request topicf
 			return page, fmt.Errorf("invalid topic search page")
 		}
 		for _, hit := range result.Hits.Hits {
-			cursor, err := request.Continue(hit.Sort, page.Topic)
-			if err != nil {
+			if err := topicfeed.ValidateSort(hit.Sort); err != nil {
 				return page, fmt.Errorf("invalid topic hit sort")
 			}
-			previous, _ := request.Continue(after, page.Topic)
-			if cursor == previous {
+			if after != nil && topicfeed.SameSort(hit.Sort, after) {
 				return page, fmt.Errorf("topic search did not advance")
 			}
-			row := publicCatalogMetadata(hit.Source)
-			id, _ := row["blog_id"].(string)
+			id, _ := hit.Source["blog_id"].(string)
 			var sortID string
 			if json.Unmarshal(hit.Sort[1], &sortID) != nil || sortID != id {
 				return page, fmt.Errorf("topic sort identity mismatch")
 			}
-			title, _ := row["title"].(string)
-			matched := false
+			matched := request.Catalog
 			candidateTopic := ""
 			for _, tag := range getTagsOrDefault(hit.Source["tags"]) {
-				for _, wanted := range request.Tags {
-					if request.Slug == "" && topicSpelling(tag) == topicSpelling(wanted) || request.Slug != "" && topicfeed.Slugify(tag) == request.Slug && (page.Topic == "" || topicSpelling(tag) == topicSpelling(page.Topic)) {
-						matched = true
-						if candidateTopic == "" {
-							candidateTopic = strings.TrimSpace(tag)
-						}
+				if request.Slug == "" && wantedTags[topicSpelling(tag)] || request.Slug != "" && topicfeed.Slugify(tag) == request.Slug && (page.Topic == "" || topicSpelling(tag) == topicSpelling(page.Topic)) {
+					matched = true
+					if candidateTopic == "" {
+						candidateTopic = strings.TrimSpace(tag)
 					}
 				}
 			}
+			if !matched || !topicSemanticPublic(hit.Source) || hit.Source["content_unavailable"] == true {
+				after = hit.Sort
+				continue
+			}
+			row := publicCatalogMetadata(hit.Source)
+			if request.Search != "" {
+				senses, _ := row["topic_senses"].([]TopicSense)
+				if !matchesSearch(getTagsOrDefault(hit.Source["tags"]), senses) {
+					after = hit.Sort
+					continue
+				}
+			}
+			title, _ := row["title"].(string)
 			if request.Sense != "" {
 				valid := false
 				if senses, ok := row["topic_senses"].([]TopicSense); ok {
 					for _, sense := range senses {
-						for _, tag := range []string{candidateTopic} {
-							if sense.Slug == request.Sense && topicSpelling(sense.TopicLabel) == topicSpelling(tag) {
-								valid = true
-							}
+						if sense.Slug == request.Sense && topicSpelling(sense.TopicLabel) == topicSpelling(candidateTopic) {
+							valid = true
 						}
 					}
 				}
 				matched = matched && valid
 			}
-			if topicSemanticPublic(hit.Source) && hit.Source["content_unavailable"] != true && matched && id != "" && strings.TrimSpace(title) != "" && !seen[id] {
-				if request.Slug != "" && page.Topic == "" {
-					page.Topic = candidateTopic
-				}
+			if matched && id != "" && strings.TrimSpace(title) != "" && !seen[id] {
 				if len(page.Blogs) == limit {
-					page.NextCursor = previous
-					return page, nil
+					page.NextCursor, err = request.Continue(after, page.Topic)
+					return page, err
 				}
 				page.Blogs = append(page.Blogs, row)
 				seen[id] = true

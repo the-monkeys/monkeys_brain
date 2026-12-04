@@ -71,10 +71,19 @@ func main() {
 
 	seoManager := seo.NewSEOManager(logg, cfg)
 	blogService := services.NewBlogService(osClient, seoManager, logg, cfg, qConn)
+	var registry *topicenrichment.SQLRegistry
+	// Anonymous catalog reads share this lazy pool even when inference is off.
+	registry, err = topicenrichment.OpenPublicCatalogRegistry(cfg)
+	if err != nil {
+		logg.Warn("public catalog and topic meaning registry unavailable")
+	} else {
+		blogService.SetTopicRegistry(registry)
+		defer registry.Close()
+	}
 	stopTopicSemantics := func() {}
 	if cfg.TopicSemantics.Enabled {
 		if source, ok := osClient.(topicenrichment.Source); ok {
-			stop, activationErr := topicenrichment.Start(context.Background(), cfg, source, logg)
+			stop, activationErr := topicenrichment.Start(context.Background(), cfg, source, logg, registry)
 			if activationErr != nil {
 				logg.Warnw("topic enrichment not activated", "reason", activationErr)
 			} else {

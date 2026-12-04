@@ -22,6 +22,24 @@ func topicStorage(t *testing.T, handler func(*http.Request) (*http.Response, err
 	})
 }
 
+func TestDirectorySearchUsesGlobalLiteralCandidateQuery(t *testing.T) {
+	es := topicStorage(t, func(req *http.Request) (*http.Response, error) {
+		var query map[string]any
+		if err := json.NewDecoder(req.Body).Decode(&query); err != nil {
+			t.Fatal(err)
+		}
+		body, _ := json.Marshal(query)
+		if query["size"] != float64(25) || query["from"] != nil || !strings.Contains(string(body), `"wildcard"`) || !strings.Contains(string(body), `tags.keyword`) {
+			t.Fatalf("search is not bounded/global: %s", body)
+		}
+		return scopeResponse(200, `{"hits":{"hits":[{"_source":{"blog_id":"legacy","tags":["Cyber Security"],"blog":{"blocks":[{"type":"header","data":{"level":1,"text":"Original"}}]}},"sort":[1,"legacy"]},{"_source":{"blog_id":"wrong","tags":["Fashion"],"blog":{"blocks":[{"type":"header","data":{"level":1,"text":"Other"}}]}},"sort":[1,"wrong"]}]}}`), nil
+	})
+	page, err := es.GetTopicPage(context.Background(), topicfeed.Request{Catalog: true, Search: "cyber"}, 24)
+	if err != nil || len(page.Blogs) != 1 || page.Blogs[0]["blog_id"] != "legacy" {
+		t.Fatalf("directory search lost membership: %+v %v", page, err)
+	}
+}
+
 func TestTopicPageUsesBoundedSearchAfter(t *testing.T) {
 	request := topicfeed.Request{Tags: []string{"C++"}}
 	cursor, err := request.Continue([]json.RawMessage{json.RawMessage(`1730000000000`), json.RawMessage(`"post-before"`)})
@@ -181,11 +199,46 @@ func TestTopicPageRecoversPunctuationAroundLegacyWordSeparators(t *testing.T) {
 		if !regexp.MustCompile("^" + pattern + "$").MatchString("rock & roll") {
 			t.Fatalf("legacy tag cannot reach source validation: %s", pattern)
 		}
-		return scopeResponse(200, `{"hits":{"hits":[{"_source":{"blog_id":"post1","tags":["Rock & Roll"],"blog":{"blocks":[{"type":"header","data":{"text":"Authored title","level":1}}]}},"sort":[1,"post1"]}]}}`), nil
+		return scopeResponse(200, `{"hits":{"hits":[{"_source":{"blog_id":"post1","tags":["Rock & Roll"],"blog":{"blocks":[{"type":"header","data":{"text":"Authored title","level":1}}]}},"sort":[1,"post1"]},{"_source":{"blog_id":"post2","tags":["Radio"],"blog":{"blocks":[{"type":"header","data":{"text":"Unrelated title","level":1}}]}},"sort":[1,"post2"]}]}}`), nil
 	})
 	page, err := es.GetTopicPage(context.Background(), topicfeed.Request{Tags: []string{"rock roll"}, Slug: "rock-roll"}, 24)
-	if err != nil || len(page.Blogs) != 1 || page.Topic != "Rock & Roll" {
+	if err != nil || len(page.Blogs) != 1 || page.Topic != "" {
 		t.Fatalf("legacy topic lost: %+v %v", page, err)
+	}
+}
+
+func TestTopicPageInitialLegacyCandidatesDoNotChooseLabel(t *testing.T) {
+	body := `{"hits":{"hits":[{"_source":{"blog_id":"post1","tags":["C++"],"blog":{"blocks":[{"type":"header","data":{"text":"First","level":1}}]}},"sort":[1,"post1"]},{"_source":{"blog_id":"post2","tags":["C#"],"blog":{"blocks":[{"type":"header","data":{"text":"Second","level":1}}]}},"sort":[1,"post2"]}]}}`
+	es := topicStorage(t, func(*http.Request) (*http.Response, error) { return scopeResponse(200, body), nil })
+	request := topicfeed.Request{Tags: []string{"c"}, Slug: "c"}
+	page, err := es.GetTopicPage(context.Background(), request, 24)
+	if err != nil || len(page.Blogs) != 2 || page.Topic != "" {
+		t.Fatalf("first candidate chose identity before visibility filtering: %+v %v", page, err)
+	}
+	request.Cursor, _ = request.Continue([]json.RawMessage{json.RawMessage(`2`), json.RawMessage(`"previous"`)}, "C#")
+	page, err = es.GetTopicPage(context.Background(), request, 24)
+	if err != nil || len(page.Blogs) != 1 || page.Blogs[0]["blog_id"] != "post2" || page.Topic != "C#" {
+		t.Fatalf("approved legacy identity was lost: %+v %v", page, err)
+	}
+}
+
+func TestTopicCatalogIncludesUntaggedPublicCandidates(t *testing.T) {
+	es := topicStorage(t, func(req *http.Request) (*http.Response, error) {
+		var query map[string]any
+		if json.NewDecoder(req.Body).Decode(&query) != nil {
+			t.Fatal("invalid search")
+		}
+		filters := query["query"].(map[string]any)["bool"].(map[string]any)["filter"].([]any)
+		if len(filters) != 0 {
+			t.Fatal("catalog was limited to tagged candidates")
+		}
+		return scopeResponse(200, `{"hits":{"hits":[{"_source":{"blog_id":"post1","blog":{"blocks":[{"type":"header","data":{"text":"Untagged title","level":1}}]}},"sort":[1,"post1"]},{"_source":{"blog_id":"post2","audience":"group_only","blog":{"blocks":[{"type":"header","data":{"text":"Private","level":1}}]}},"sort":[1,"post2"]}]}}`), nil
+	})
+	request := topicfeed.Request{}
+	_ = json.Unmarshal([]byte(`{"catalog":true}`), &request)
+	page, err := es.GetTopicPage(context.Background(), request, 24)
+	if err != nil || len(page.Blogs) != 1 || page.Blogs[0]["blog_id"] != "post1" {
+		t.Fatalf("catalog public boundary changed: %+v %v", page, err)
 	}
 }
 
@@ -200,17 +253,124 @@ func TestTopicPageKeepsAllLargeCategoryMembersWithinClauseBounds(t *testing.T) {
 			t.Fatal("invalid search")
 		}
 		filters := query["query"].(map[string]any)["bool"].(map[string]any)["filter"].([]any)
-		clauses := filters[0].(map[string]any)["bool"].(map[string]any)["should"].([]any)
-		if len(clauses) != 72 || query["size"] != float64(25) {
-			t.Fatal("large category exceeded query bounds")
+		if filters[0].(map[string]any)["exists"] == nil || query["size"] != float64(25) {
+			t.Fatal("broad category still builds expensive automata")
 		}
-		last := clauses[len(clauses)-1].(map[string]any)["regexp"].(map[string]any)["tags.keyword"].(map[string]any)["value"].(string)
-		if !regexp.MustCompile("^" + last + "$").MatchString("topic 1144") {
-			t.Fatal("category tail was truncated")
-		}
-		return scopeResponse(200, `{"hits":{"hits":[]}}`), nil
+		return scopeResponse(200, `{"hits":{"hits":[{"_source":{"blog_id":"tail","tags":["Topic 1144"],"blog":{"blocks":[{"type":"header","data":{"text":"Tail article","level":1}}]}},"sort":[1,"tail"]},{"_source":{"blog_id":"unrelated","tags":["Other topic"],"blog":{"blocks":[{"type":"header","data":{"text":"Other article","level":1}}]}},"sort":[1,"unrelated"]}]}}`), nil
 	})
-	if _, err := es.GetTopicPage(context.Background(), topicfeed.Request{Tags: tags}, 24); err != nil {
-		t.Fatal(err)
+	if page, err := es.GetTopicPage(context.Background(), topicfeed.Request{Tags: tags}, 24); err != nil || len(page.Blogs) != 1 || page.Blogs[0]["blog_id"] != "tail" {
+		t.Fatalf("large category membership changed: %+v %v", page, err)
+	}
+}
+
+func TestTopicPageCandidatePatternAcceptsUnicodeWhitespace(t *testing.T) {
+	pattern := regexp.MustCompile("^(?:" + topicTagPattern(" Work life balance ") + ")$")
+	for _, candidate := range []string{"\twork\tlife\tbalance\t", "\u00a0work\u00a0life\u00a0balance\u00a0", "work-\u2003life balance"} {
+		if !pattern.MatchString(candidate) {
+			t.Fatalf("normalized tag candidate excluded: %q", candidate)
+		}
+	}
+	if pattern.MatchString("work life balances") {
+		t.Fatal("unrelated identity became exact candidate")
+	}
+}
+
+func TestTopicPageBoundsLongCategoryAndLegacyRegexps(t *testing.T) {
+	for _, request := range []topicfeed.Request{
+		{Tags: []string{strings.Repeat("long ", 50), strings.Repeat("界", 256), "C++", "C#"}},
+		{Tags: []string{strings.Repeat("a", 256)}, Slug: strings.Repeat("a", 256)},
+	} {
+		es := topicStorage(t, func(req *http.Request) (*http.Response, error) {
+			var query map[string]any
+			if json.NewDecoder(req.Body).Decode(&query) != nil {
+				t.Fatal("invalid search")
+			}
+			filters := query["query"].(map[string]any)["bool"].(map[string]any)["filter"].([]any)
+			clauses := filters[0].(map[string]any)["bool"].(map[string]any)["should"].([]any)
+			patterns := []*regexp.Regexp{}
+			for _, clause := range clauses {
+				pattern := clause.(map[string]any)["regexp"].(map[string]any)["tags.keyword"].(map[string]any)["value"].(string)
+				if len(pattern) > 1000 {
+					t.Fatalf("regexp exceeds Elasticsearch default limit: %d", len(pattern))
+				}
+				patterns = append(patterns, regexp.MustCompile("^(?:"+pattern+")$"))
+			}
+			for _, tag := range request.Tags {
+				matched := false
+				for _, pattern := range patterns {
+					matched = matched || pattern.MatchString(strings.ToLower(tag))
+				}
+				if !matched {
+					t.Fatal("bounded query lost category member")
+				}
+			}
+			return scopeResponse(200, `{"hits":{"hits":[]}}`), nil
+		})
+		if _, err := es.GetTopicPage(context.Background(), request, 24); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestLegacyCandidatesDoNotBuildPerLetterAutomata(t *testing.T) {
+	pattern := legacyTopicPattern("new-developments-in-artificial-intelligence-research")
+	candidate := regexp.MustCompile("^(?:" + pattern + ")$")
+	if !candidate.MatchString("news") {
+		t.Fatal("legacy candidate lookup did not use a coarse bounded bucket")
+	}
+	for _, label := range []string{"new developments in artificial intelligence research", "  new developments in artificial intelligence research", "n.e.w developments in artificial intelligence research"} {
+		if !candidate.MatchString(label) {
+			t.Fatalf("valid legacy spelling excluded: %s", label)
+		}
+	}
+}
+
+func TestTopicPageRejectsEquivalentUnadvancedSort(t *testing.T) {
+	request := topicfeed.Request{Tags: []string{"Go"}}
+	request.Cursor, _ = request.Continue([]json.RawMessage{json.RawMessage(`1.0`), json.RawMessage(`"post1"`)})
+	es := topicStorage(t, func(*http.Request) (*http.Response, error) {
+		return scopeResponse(200, `{"hits":{"hits":[{"_source":{"blog_id":"post1","tags":["Go"]},"sort":[1,"post1"]}]}}`), nil
+	})
+	if _, err := es.GetTopicPage(context.Background(), request, 24); err == nil || !strings.Contains(err.Error(), "did not advance") {
+		t.Fatalf("equivalent sort did not stop traversal: %v", err)
+	}
+}
+
+func TestTopicPageRetainsMalformedSortRejection(t *testing.T) {
+	for _, sort := range []string{`[]`, `[1]`, `[1,""]`, `[true,"post1"]`, `[{},"post1"]`, `[[],"post1"]`, `[1,3]`, `[1,"different"]`, `[1e999,"post1"]`} {
+		es := topicStorage(t, func(*http.Request) (*http.Response, error) {
+			return scopeResponse(200, `{"hits":{"hits":[{"_source":{"blog_id":"post1","tags":["Go"],"blog":{"blocks":[{"type":"header","data":{"text":"Title","level":1}}]}},"sort":`+sort+`}]}}`), nil
+		})
+		if _, err := es.GetTopicPage(context.Background(), topicfeed.Request{Tags: []string{"Go"}}, 24); err == nil {
+			t.Fatalf("malformed sort accepted: %s", sort)
+		}
+	}
+}
+
+func TestTopicPageBroadCategoryCandidatesRetainExactMembership(t *testing.T) {
+	tags := make([]string, 513)
+	for i := range tags {
+		tags[i] = fmt.Sprintf("Member %03d ", i) + strings.Repeat("界", 200)
+	}
+	es := topicStorage(t, func(req *http.Request) (*http.Response, error) {
+		var query map[string]any
+		if json.NewDecoder(req.Body).Decode(&query) != nil {
+			t.Fatal("invalid search")
+		}
+		filters := query["query"].(map[string]any)["bool"].(map[string]any)["filter"].([]any)
+		if filters[0].(map[string]any)["exists"] == nil {
+			t.Fatal("large category exceeded cheap candidate-query bound")
+		}
+		hits := []map[string]any{}
+		for i, tag := range []string{"C++", tags[len(tags)-1]} {
+			id := fmt.Sprintf("post%d", i)
+			hits = append(hits, map[string]any{"_source": map[string]any{"blog_id": id, "tags": []string{tag}, "blog": map[string]any{"blocks": []any{map[string]any{"type": "header", "data": map[string]any{"text": "Title", "level": 1}}}}}, "sort": []any{1, id}})
+		}
+		body, _ := json.Marshal(map[string]any{"hits": map[string]any{"hits": hits}})
+		return scopeResponse(200, string(body)), nil
+	})
+	page, err := es.GetTopicPage(context.Background(), topicfeed.Request{Tags: tags}, 24)
+	if err != nil || len(page.Blogs) != 1 || page.Blogs[0]["blog_id"] != "post1" {
+		t.Fatalf("broad candidate changed exact membership: %+v %v", page, err)
 	}
 }

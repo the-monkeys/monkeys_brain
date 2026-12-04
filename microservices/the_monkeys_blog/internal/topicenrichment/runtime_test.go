@@ -16,6 +16,27 @@ func TestDisabledRuntimeRequiresNoModelDatabaseOrSource(t *testing.T) {
 	}
 	stop()
 }
+
+func TestPublicRegistryOpensLazilyWithInferenceDisabled(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Postgresql.PrimaryDB = config.Database{DBHost: "127.0.0.1", DBPort: 1, DBName: "monkeys", DBUsername: "registry-reader"}
+	cfg.TopicSemantics.DBSSLMode = "disable"
+	registry, err := OpenSQLRegistry(cfg)
+	if err != nil || registry == nil {
+		t.Fatalf("public reads coupled to inference configuration: %v", err)
+	}
+	stop, err := Start(context.Background(), cfg, nil, nil, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	if registry.db.Stats().MaxOpenConnections != 2 {
+		t.Fatal("public registry pool bound changed")
+	}
+	if err := registry.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
 func TestIncompleteEnabledRuntimeFailsBeforeConnections(t *testing.T) {
 	cfg := &config.Config{TopicSemantics: config.TopicSemantics{Enabled: true}}
 	stop, err := Start(context.Background(), cfg, nil, nil)
