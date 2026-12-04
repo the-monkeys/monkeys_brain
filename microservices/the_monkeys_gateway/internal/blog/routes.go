@@ -165,7 +165,9 @@ func RegisterBlogRouter(router *gin.Engine, cfg *config.Config, authClient *auth
 	routesV2 := router.Group("/api/v2/blog")
 	// Public APIs
 	{
+		routesV2.GET("/public-catalog", rateLimiter, blogClient.GetPublicCatalog)
 		routesV2.GET("/homepage", rateLimiter, blogClient.GetHomepageBlogs)
+		routesV2.POST("/topic-feed", rateLimiter, blogClient.GetTopicPage)
 		routesV2.POST("/meta-feed", rateLimiter, blogClient.GetFeedPostsMeta)
 		routesV2.GET("/meta-feed", rateLimiter, blogClient.GetsMetaFeed)
 		// Get all blogs
@@ -185,9 +187,9 @@ func RegisterBlogRouter(router *gin.Engine, cfg *config.Config, authClient *auth
 		routesV2.GET("/user/:username", rateLimiter, mware.AuthOptional, blogClient.MetaUsersPublished) // Get metadata of user's published blogs
 		// Get published blog by blog_id
 
-		routesV2.GET("/:blog_id/stats", rateLimiter, mware.AuthOptional, blogClient.GetBlogStats)                           // Get blog stats
-		routesV2.GET("/:blog_id", rateLimiter, mware.AuthOptional, blogClient.GetPublishedBlogByBlogId) // Get published blog by blog_id
-		routesV2.POST("/:blog_id/activity", rateLimiter, mware.AuthOptional, blogClient.TrackBlogActivity)                  // Track blog interaction (read duration etc)
+		routesV2.GET("/:blog_id/stats", rateLimiter, mware.AuthOptional, blogClient.GetBlogStats)          // Get blog stats
+		routesV2.GET("/:blog_id", rateLimiter, mware.AuthOptional, blogClient.GetPublishedBlogByBlogId)    // Get published blog by blog_id
+		routesV2.POST("/:blog_id/activity", rateLimiter, mware.AuthOptional, blogClient.TrackBlogActivity) // Track blog interaction (read duration etc)
 
 		// User Tags API
 		routesV2.GET("/user-tags/:username", rateLimiter, blogClient.GetUserTags) // Get user tags

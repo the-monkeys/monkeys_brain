@@ -27,11 +27,12 @@ import (
 )
 
 type BlogService struct {
-	osClient   database.ElasticsearchStorage
-	seoManager seo.SEOManager
-	logger     *zap.SugaredLogger
-	config     *config.Config
-	qConn      *rabbitmq.ConnManager
+	topicRegistry publicSenseRegistry
+	osClient      database.ElasticsearchStorage
+	seoManager    seo.SEOManager
+	logger        *zap.SugaredLogger
+	config        *config.Config
+	qConn         *rabbitmq.ConnManager
 	pb.UnimplementedBlogServiceServer
 }
 

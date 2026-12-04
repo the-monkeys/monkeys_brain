@@ -36,11 +36,16 @@ type capture struct {
 	body     bytes.Buffer
 	status   int
 	overflow bool
+	maxBytes int
 }
 
 func (w *capture) WriteHeader(code int) { w.status = code }
 func (w *capture) Write(p []byte) (int, error) {
-	if w.body.Len()+len(p) > maxJSON {
+	bound := w.maxBytes
+	if bound == 0 {
+		bound = maxJSON
+	}
+	if w.body.Len()+len(p) > bound {
 		w.overflow = true
 		return len(p), nil
 	}
@@ -226,8 +231,17 @@ func (s *Service) Middleware(identity gin.HandlerFunc) gin.HandlerFunc {
 				return
 			}
 		}
+		if path == publicTopicPagePath {
+			c.Set(TopicPageFilterKey, s.topicPageFilter(c))
+		}
+		if path == publicBlogCatalogPath {
+			c.Set(PublicCatalogFilterKey, s.publicCatalogFilter(c))
+		}
 		original := c.Writer
 		w := &capture{ResponseWriter: original}
+		if path == publicBlogCatalogPath {
+			w.maxBytes = 64 << 20
+		}
 		c.Writer = w
 		c.Next()
 		c.Writer = original
@@ -255,6 +269,23 @@ func (s *Service) Middleware(identity gin.HandlerFunc) gin.HandlerFunc {
 				return
 			}
 			docs := collect(root, path)
+			if path == publicBlogCatalogPath {
+				if !c.GetBool(publicCatalogFilteredKey) {
+					c.JSON(503, gin.H{"error": "Public article discovery is temporarily unavailable."})
+					return
+				}
+				// The callback admitted rows anonymously before URL projection.
+				docs = nil
+			}
+			if path == publicTopicPagePath {
+				if !c.GetBool(topicPageFilteredKey) {
+					c.JSON(503, gin.H{"error": "Public topic discovery is temporarily unavailable."})
+					return
+				}
+				// The handler already admitted these rows anonymously before it
+				// chose its label. Do not repeat checks using viewer consent.
+				docs = nil
+			}
 			if len(docs) > 0 {
 				targets := make([]*pb.Target, len(docs))
 				for i, d := range docs {

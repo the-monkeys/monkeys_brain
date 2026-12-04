@@ -9,6 +9,36 @@ import (
 	"github.com/the-monkeys/the_monkeys/common/topicsemantics"
 )
 
+func TestPublicRegistryIncludesSpellingVariantsBeforeArticlePagination(t *testing.T) {
+	db, mock, _ := sqlmock.New()
+	defer db.Close()
+	resolver, _ := NewSQLRegistry(db)
+	mock.ExpectQuery("JOIN topic_senses").WillReturnRows(sqlmock.NewRows([]string{"id", "topic_id", "sense_slug", "display_label", "category", "description"}).
+		AddRow("sense-one", 7, "ai-model", "AI model", "Technology", "Model").
+		AddRow("sense-two", 8, "ai-model", "Other model", "Technology", "model"))
+	rows, err := resolver.PublicSenses(context.Background(), []string{"Model"})
+	if err != nil || len(rows) != 2 || rows[0].TopicID == rows[1].TopicID {
+		t.Fatalf("lost cross-page registry conflict: %+v %v", rows, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDirectoryMeaningSearchUsesLiteralSQLParameterAndActiveDefinitions(t *testing.T) {
+	db, mock, _ := sqlmock.New()
+	defer db.Close()
+	registry, _ := NewSQLRegistry(db)
+	mock.ExpectQuery("SELECT DISTINCT t.description.*s.active.*strpos.*LIMIT 2001").WithArgs("%Fashion_").WillReturnRows(sqlmock.NewRows([]string{"description"}).AddRow("Model"))
+	labels, err := registry.SearchTopicLabels(context.Background(), "%Fashion_")
+	if err != nil || len(labels) != 1 || labels[0] != "Model" {
+		t.Fatalf("bad meaning candidate query: %+v %v", labels, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRegistryLookupRetainsAuthorTopicIdentity(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
