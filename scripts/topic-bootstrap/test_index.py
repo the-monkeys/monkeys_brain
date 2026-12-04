@@ -15,7 +15,7 @@ model_id = mapping['mappings']['_meta']['model_id']
 dims = mapping['mappings']['_meta']['dimensions']
 
 def run(case):
-    current = None if case in ('create', 'orphan') else copy.deepcopy(mapping['mappings'])
+    current = None if case in ('create', 'orphan', 'create-timeout', 'late-alias', 'creation-conflict') else copy.deepcopy(mapping['mappings'])
     if case == 'extra-meta':
         current['_meta']['operator_note'] = 'Preserved'
     if case == 'wrong-model':
@@ -44,21 +44,32 @@ def run(case):
                 if case == 'native':
                     value.pop('model_id')
             elif '/_cluster/health?' in url:
+                if case == 'unrelated-red':
+                    raise urllib.error.HTTPError(url,408,'unrelated shards recovering',{},None)
+                value = {'status': 'yellow', 'timed_out': False}
+            elif '/_cluster/health/'+name+'?' in url:
                 value = {'status': 'yellow', 'timed_out': False}
             elif req.method == 'PUT':
-                assert case == 'create', 'Unexpected mutation of existing index'
+                assert case in ('create', 'create-timeout', 'creation-conflict'), 'Unexpected mutation of existing index'
                 assert url == 'http://es:9200/' + name + '-000001'
                 payload = json.loads(req.data)
                 assert payload == mapping, 'Python mapping differs from shipped Go mapping'
+                if case == 'creation-conflict':
+                    current = payload['mappings']
+                    raise urllib.error.HTTPError(url,400,'already exists',{},io.BytesIO(b'{"error":{"type":"resource_already_exists_exception"}}'))
                 created.append(payload)
                 current = payload['mappings']
+                if case == 'create-timeout':
+                    raise TimeoutError('Creation completed but response was lost')
                 value = {'acknowledged': True}
             elif url.endswith('/_alias/' + name):
                 if case == 'no-alias':
                     raise urllib.error.HTTPError(url, 404, 'missing', {}, None)
                 value = {name + '-000001': {'aliases': {name: {'is_write_index': True}}}}
             elif url.endswith('/' + name + '-000001/_mapping'):
-                value = None if case == 'create' else {name + '-000001': {'mappings': mapping['mappings']}}
+                if case == 'late-alias':
+                    current = copy.deepcopy(mapping['mappings'])
+                value = None if case in ('create', 'create-timeout', 'creation-conflict') and not created else {name + '-000001': {'mappings': mapping['mappings']}}
             elif url.endswith('/' + name + '/_mapping'):
                 value = None if current is None else {name + '-000001': {'mappings': current}}
             else:
@@ -81,16 +92,16 @@ def run(case):
         assert failure is None
     if case == 'disabled':
         assert not calls
-    if case == 'create':
+    if case in ('create', 'create-timeout'):
         assert len(created) == 1
-    if case not in ('disabled', 'create'):
+    if case not in ('disabled', 'create', 'create-timeout'):
         assert not created
 import unittest
 
 class IndexBootstrap(unittest.TestCase):
 
     def test_existing_and_new_index_contracts(self):
-        for case in ('create', 'existing', 'extra-meta', 'wrong-model', 'no-alias', 'orphan', 'disabled', 'native', 'native-wrong-endpoint', 'native-wrong-dimensions'):
+        for case in ('create', 'existing', 'extra-meta', 'wrong-model', 'no-alias', 'orphan', 'disabled', 'native', 'native-wrong-endpoint', 'native-wrong-dimensions', 'unrelated-red', 'create-timeout', 'late-alias', 'creation-conflict'):
             with self.subTest(case=case):
                 run(case)
 if __name__ == '__main__':

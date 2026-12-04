@@ -13,6 +13,10 @@ if os.environ.get('SEMANTICS_ENABLED', 'false').lower() not in ('true', 't', '1'
     print('Semantic index bootstrap disabled', flush=True)
     sys.exit(0)
 
+class BootstrapUnavailable(RuntimeError):
+    pass
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, *args, **kwargs):
@@ -50,9 +54,17 @@ def request(base, path, method='GET', data=None, timeout=15):
     except urllib.error.HTTPError as error:
         if error.code == 404 and method == 'GET':
             return None
-        raise RuntimeError('Bootstrap HTTP failure: ' + str(error.code)) from None
-    except urllib.error.URLError:
-        raise RuntimeError('Bootstrap service connection unavailable') from None
+        if error.code == 400:
+            try:
+                details = json.loads(error.read(65536))
+            except (ValueError, OSError):
+                details = {}
+            if details.get('error', {}).get('type') == 'resource_already_exists_exception':
+                raise BootstrapUnavailable('Index creation completed concurrently; revalidating') from None
+        failure = BootstrapUnavailable if error.code in (408, 429, 500, 502, 503, 504) else RuntimeError
+        raise failure('Bootstrap HTTP failure: ' + str(error.code)) from None
+    except (urllib.error.URLError, TimeoutError, ConnectionError):
+        raise BootstrapUnavailable('Bootstrap service connection unavailable') from None
 endpoint = urllib.parse.quote(os.environ['ENDPOINT_ID'], safe='')
 if native_inference:
     metadata = request(es, '/_inference/text_embedding/' + endpoint)
@@ -94,9 +106,6 @@ valid_vector = (
 if (not probe or not valid_vector
         or probe.get('model_id', model_id if native_inference else None) != model_id):
     raise RuntimeError('Pinned model inference failed')
-cluster = request(es, '/_cluster/health?wait_for_status=yellow&wait_for_no_initializing_shards=true&timeout=60s', timeout=65)
-if not cluster or cluster.get('timed_out') or cluster.get('status') not in ('yellow', 'green'):
-    raise RuntimeError('Elasticsearch primary shards are not ready')
 properties = {key: {'type': 'keyword', 'ignore_above': 512} for key in (
     'id', 'document_id', 'slug', 'category', 'taxonomy_version', 'model_id',
 )}
@@ -111,36 +120,55 @@ expected = {
     'dynamic': 'strict', 'properties': properties,
     '_meta': {'model_id': model_id, 'dimensions': dims, 'mapping_version': 1},
 }
-mapping = request(es, '/' + name + '/_mapping')
-if mapping is None:
-    backing = name + '-000001'
-    if request(es, '/' + backing + '/_mapping') is not None:
-        raise RuntimeError('Backing index exists without its configured alias')
-    result = request(es, '/' + backing, 'PUT', {
-        'settings': {'number_of_shards': 1, 'number_of_replicas': 0},
-        'aliases': {name: {'is_write_index': True}}, 'mappings': expected,
-    }, timeout=30)
-    if not result or not result.get('acknowledged'):
-        raise RuntimeError('Definition index creation not acknowledged')
+def ensure_index():
     mapping = request(es, '/' + name + '/_mapping')
-if not isinstance(mapping, dict) or len(mapping) != 1:
-    raise RuntimeError('Definition alias must resolve to one index')
-current = next(iter(mapping.values())).get('mappings', {})
-if (current.get('dynamic') != 'strict'
-        or any(current.get('_meta', {}).get(k) != v for k, v in expected['_meta'].items())):
-    raise RuntimeError('Existing definition index model or mapping mismatch')
-for (key, rule) in properties.items():
-    actual = current.get('properties', {}).get(key, {})
-    if actual.get('type') != rule['type']:
-        raise RuntimeError('Existing definition field type mismatch: ' + key)
-    if key in ('document_id', 'topic_id', 'model_id') and actual.get('index') is False:
-        raise RuntimeError('Existing definition field is not searchable: ' + key)
-vector = current.get('properties', {}).get('vector', {})
-if (vector.get('dims') != dims or vector.get('similarity') != 'cosine'
-        or vector.get('index') is not True
-        or vector.get('index_options', {}).get('type') != 'hnsw'):
-    raise RuntimeError('Existing definition vector mapping mismatch')
-aliases = request(es, '/_alias/' + name)
-if not aliases or len(aliases) != 1 or next(iter(aliases.values())).get('aliases', {}).get(name, {}).get('is_write_index') is not True:
-    raise RuntimeError('Configured definition write alias is missing')
+    if mapping is None:
+        backing = name + '-000001'
+        if request(es, '/' + backing + '/_mapping') is not None:
+            mapping = request(es, '/' + name + '/_mapping')
+            if mapping is None:
+                raise RuntimeError('Backing index exists without its configured alias')
+        else:
+            result = request(es, '/' + backing, 'PUT', {
+                'settings': {'number_of_shards': 1, 'number_of_replicas': 0},
+                'aliases': {name: {'is_write_index': True}}, 'mappings': expected,
+            }, timeout=65)
+            if not result or not result.get('acknowledged'):
+                raise BootstrapUnavailable('Definition index creation not acknowledged')
+            mapping = request(es, '/' + name + '/_mapping')
+    if not isinstance(mapping, dict) or len(mapping) != 1:
+        raise RuntimeError('Definition alias must resolve to one index')
+    current = next(iter(mapping.values())).get('mappings', {})
+    if (current.get('dynamic') != 'strict'
+            or any(current.get('_meta', {}).get(k) != v for k, v in expected['_meta'].items())):
+        raise RuntimeError('Existing definition index model or mapping mismatch')
+    for (key, rule) in properties.items():
+        actual = current.get('properties', {}).get(key, {})
+        if actual.get('type') != rule['type']:
+            raise RuntimeError('Existing definition field type mismatch: ' + key)
+        if key in ('document_id', 'topic_id', 'model_id') and actual.get('index') is False:
+            raise RuntimeError('Existing definition field is not searchable: ' + key)
+    vector = current.get('properties', {}).get('vector', {})
+    if (vector.get('dims') != dims or vector.get('similarity') != 'cosine'
+            or vector.get('index') is not True
+            or vector.get('index_options', {}).get('type') != 'hnsw'):
+        raise RuntimeError('Existing definition vector mapping mismatch')
+    aliases = request(es, '/_alias/' + name)
+    if not aliases or len(aliases) != 1 or next(iter(aliases.values())).get('aliases', {}).get(name, {}).get('is_write_index') is not True:
+        raise RuntimeError('Configured definition write alias is missing')
+    # Only this definition alias is a startup prerequisite. Unrelated recovering
+    # indexes must not prevent an otherwise available feature from starting.
+    cluster = request(es, '/_cluster/health/' + name + '?wait_for_status=yellow&wait_for_no_initializing_shards=true&timeout=60s', timeout=65)
+    if not cluster or cluster.get('timed_out') or cluster.get('status') not in ('yellow', 'green'):
+        raise BootstrapUnavailable('Definition index primary shards are not ready')
+
+# A timed-out create may have committed. Re-read and validate before another write.
+for attempt in range(3):
+    try:
+        ensure_index()
+        break
+    except BootstrapUnavailable:
+        if attempt == 2:
+            raise
+        time.sleep(2)
 print('PASS: pinned model inference, Elasticsearch readiness and definition index', flush=True)

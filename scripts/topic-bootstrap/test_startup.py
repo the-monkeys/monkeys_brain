@@ -34,5 +34,13 @@ class StartupContract(unittest.TestCase):
             self.assertEqual(services['the_monkeys_blog']['depends_on'][job]['condition'], 'service_completed_successfully')
         self.assertFalse(services['the_monkeys_embeddings']['init'])
 
+    def test_disabled_helper_runs_in_linux_without_database_or_network(self):
+        inspect = subprocess.run(['docker', 'image', 'inspect', 'postgres:17-alpine'], capture_output=True)
+        if inspect.returncode:
+            self.skipTest('Local PostgreSQL image unavailable for Linux portability check')
+        result = subprocess.run(['docker', 'run', '--rm', '--network', 'none', '-e', 'TOPIC_SEMANTICS_ENABLED=false', '--mount', 'type=bind,source='+str(ROOT / 'scripts/topic-bootstrap')+',target=/bootstrap,readonly', 'postgres:17-alpine', '/bin/sh', '/bootstrap/definitions.sh'], capture_output=True, text=True, encoding='utf-8', timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('disabled', result.stdout)
+
 if __name__ == '__main__':
     unittest.main()
