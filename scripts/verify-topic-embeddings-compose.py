@@ -43,14 +43,13 @@ def main():
         raise RuntimeError('verification refuses to replace an existing model container')
     model_id = 'sentence-transformers/all-MiniLM-L6-v2@1110a243fdf4706b3f48f1d95db1a4f5529b4d41+onnx-quint8-avx2-mean-l2-max256-plain-v1'
     fixture_env = (ROOT/'.env.example').read_text(encoding='utf-8') + '\n' + '\n'.join([
-        'TOPIC_EMBEDDINGS_IMAGE='+args.image,'TOPIC_SEMANTICS_ENABLED=true',
+        'TOPIC_SEMANTICS_ENABLED=true',
         'TOPIC_SEMANTICS_INDEX=monkeys-compose-fixture-definitions',
         'TOPIC_SEMANTICS_MIN_SIMILARITY=0.35','TOPIC_SEMANTICS_MIN_MARGIN=0.08',
         'TOPIC_SEMANTICS_SIGNING_KEY=synthetic-compose-verification-key-not-for-production',
         'TOPIC_SEMANTICS_PUBLIC_API_URL=http://gateway:8081/api/v2',
     ])+'\n'
     env = os.environ.copy()
-    env['TOPIC_EMBEDDINGS_IMAGE'] = args.image
     container = None
     try:
         with env_path.open('xb') as stream:
@@ -61,7 +60,8 @@ def main():
         registry.write_text(textwrap.dedent(generated), encoding='utf-8')
         # Only test image selection and network address allocation differ from root.
         # The root model service, its limits and blog networks remain unchanged.
-        override = {'services': {'the_monkeys_blog': {'image': args.image}}}
+        override = {'services': {'the_monkeys_blog': {'image': args.image},
+                                 'the_monkeys_embeddings': {'image': args.image}}}
         if args.subnet:
             override['networks'] = {'topic-model-private': {'ipam': {'config': [{'subnet': args.subnet}]}}}
         if args.app_subnet:
