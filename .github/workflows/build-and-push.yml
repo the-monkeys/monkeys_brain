@@ -188,12 +188,12 @@ jobs:
                 retries: 3
 
             the_monkeys_embeddings:
-              image: ${TOPIC_EMBEDDINGS_IMAGE:-ghcr.io/the-monkeys/monkeys-topic-embeddings:latest}
+              image: ghcr.io/the-monkeys/monkeys-topic-embeddings:latest
               platform: linux/amd64
               restart: unless-stopped
               user: "1001:1001"
               read_only: true
-              init: true
+              init: false
               cap_drop: [ALL]
               security_opt: !override [no-new-privileges:true]
               cpus: 1.0
@@ -217,8 +217,10 @@ jobs:
                 - monkeys-network
                 - topic-model-private
               depends_on:
-                - rabbitmq
-                - elasticsearch-node1
+                rabbitmq:
+                  condition: service_healthy
+                elasticsearch-node1:
+                  condition: service_healthy
               ports:
                 - "${MICROSERVICES_BLOG_PORT}:${MICROSERVICES_BLOG_INTERNAL_PORT}"
               restart: unless-stopped
@@ -292,8 +294,12 @@ jobs:
               networks:
                 - monkeys-network
               depends_on:
-                - rabbitmq
-                - the_monkeys_db
+                rabbitmq:
+                  condition: service_healthy
+                the_monkeys_db:
+                  condition: service_healthy
+                elasticsearch-node1:
+                  condition: service_healthy
               ports:
                 - "${MICROSERVICES_ACTIVITY_PORT}:${MICROSERVICES_ACTIVITY_INTERNAL_PORT}"
               restart: unless-stopped

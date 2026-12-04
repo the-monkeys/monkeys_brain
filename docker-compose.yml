@@ -216,6 +216,7 @@ services:
   #     - /var/run/docker.sock:/var/run/docker.sock
 
   the_monkeys_gateway:
+    image: ghcr.io/the-monkeys/monkeys-gateway:latest
     container_name: "the-monkeys-gateway"
     mem_limit: 1536m
     build:
@@ -265,6 +266,7 @@ services:
       start_period: 15s
 
   the_monkeys_authz:
+    image: ghcr.io/the-monkeys/monkeys-auth:latest
     container_name: "the-monkeys-auth"
     build:
       <<: *build-safe
@@ -306,6 +308,7 @@ services:
       start_period: 10s
 
   the_monkeys_storage:
+    image: ghcr.io/the-monkeys/monkeys-storage:latest
     container_name: "the_monkeys_storage"
     build:
       <<: *build-safe
@@ -349,6 +352,7 @@ services:
       start_period: 15s
 
   the_monkeys_user:
+    image: ghcr.io/the-monkeys/monkeys-user:latest
     container_name: "the-monkeys-user"
     build:
       <<: *build-safe
@@ -389,7 +393,7 @@ services:
       start_period: 15s
 
   the_monkeys_embeddings:
-    image: ${TOPIC_EMBEDDINGS_IMAGE:-ghcr.io/the-monkeys/monkeys-topic-embeddings:latest}
+    image: ghcr.io/the-monkeys/monkeys-topic-embeddings:latest
     build:
       <<: *build-safe
       context: .
@@ -398,7 +402,7 @@ services:
     restart: unless-stopped
     user: "1001:1001"
     read_only: true
-    init: true
+    init: false
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     cpus: 1.0
@@ -409,13 +413,80 @@ services:
       - /tmp:rw,noexec,nosuid,size=8m
     networks:
       - topic-model-private
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:19259/healthz', timeout=3).read()"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 12
     logging:
       driver: json-file
       options:
         max-size: "5m"
         max-file: "2"
 
+  topic-definitions-init:
+    image: postgres:17-alpine
+    pull_policy: missing
+    restart: 'no'
+    entrypoint:
+    - /bin/sh
+    - /bootstrap/definitions.sh
+    networks:
+    - monkeys-network
+    extra_hosts:
+    - host.docker.internal:host-gateway
+    depends_on:
+      db-migrations:
+        condition: service_completed_successfully
+    environment:
+      TOPIC_SEMANTICS_ENABLED: ${TOPIC_SEMANTICS_ENABLED:-false}
+      PGHOST: ${POSTGRESQL_PRIMARY_DB_DB_HOST}
+      PGPORT: ${POSTGRESQL_PRIMARY_DB_DB_PORT}
+      PGDATABASE: ${POSTGRESQL_PRIMARY_DB_DB_NAME}
+      PGUSER: ${POSTGRESQL_PRIMARY_DB_DB_USERNAME}
+      PGPASSWORD: ${POSTGRESQL_PRIMARY_DB_DB_PASSWORD}
+      PGSSLMODE: ${TOPIC_SEMANTICS_DB_SSLMODE:-require}
+      PGCONNECT_TIMEOUT: '5'
+    volumes:
+    - ./scripts/topic-bootstrap:/bootstrap:ro
+  topic-index-init:
+    image: ghcr.io/the-monkeys/monkeys-topic-embeddings:latest
+    pull_policy: missing
+    restart: 'no'
+    entrypoint:
+    - python
+    - /bootstrap/index.py
+    healthcheck:
+      disable: true
+    networks:
+    - monkeys-network
+    - topic-model-private
+    depends_on:
+      elasticsearch-node1:
+        condition: service_healthy
+    environment:
+      SEMANTICS_ENABLED: ${TOPIC_SEMANTICS_ENABLED:-false}
+      ES_URL: ${OPENSEARCH_OS_HOST}
+      ES_USER: ${OPENSEARCH_OS_USERNAME}
+      ES_PASSWORD: ${OPENSEARCH_OS_PASSWORD}
+      MODEL_URL: ${TOPIC_SEMANTICS_EMBEDDING_BASE_URL}
+      MODEL_ID: ${TOPIC_SEMANTICS_MODEL_ID}
+      DIMENSIONS: ${TOPIC_SEMANTICS_DIMENSIONS}
+      INDEX_NAME: ${TOPIC_SEMANTICS_INDEX}
+      ENDPOINT_ID: ${TOPIC_SEMANTICS_INFERENCE_ENDPOINT}
+    volumes:
+    - ./scripts/topic-bootstrap:/bootstrap:ro
+    user: 1001:1001
+    read_only: true
+    cap_drop:
+    - ALL
+    security_opt:
+    - no-new-privileges:true
+    platform: linux/amd64
+
   the_monkeys_blog:
+    image: ghcr.io/the-monkeys/monkeys-blog:latest
     container_name: "the-monkeys-blog"
     build:
       <<: *build-safe
@@ -429,10 +500,18 @@ services:
       - monkeys-network
       - topic-model-private
     depends_on:
-      - rabbitmq
-      - db-migrations
-      - the_monkeys_db
-      - elasticsearch-node1
+      rabbitmq:
+        condition: service_healthy
+      db-migrations:
+        condition: service_completed_successfully
+      the_monkeys_db:
+        condition: service_healthy
+      elasticsearch-node1:
+        condition: service_healthy
+      topic-definitions-init:
+        condition: service_completed_successfully
+      topic-index-init:
+        condition: service_completed_successfully
     ports:
       - "${MICROSERVICES_BLOG_PORT}:${MICROSERVICES_BLOG_INTERNAL_PORT}"
     restart: unless-stopped
@@ -458,6 +537,7 @@ services:
       start_period: 15s
 
   the_monkeys_notification:
+    image: ghcr.io/the-monkeys/monkeys-notification:latest
     container_name: "the_monkeys_notification"
     build:
       <<: *build-safe
@@ -501,6 +581,7 @@ services:
       start_period: 15s
 
   the_monkeys_ai_engine:
+    image: ghcr.io/the-monkeys/monkeys-ai-engine:latest
     container_name: "the_monkeys_ai_engine"
     build:
       <<: *build-safe
@@ -543,6 +624,7 @@ services:
       start_period: 60s
 
   the_monkeys_activity:
+    image: ghcr.io/the-monkeys/monkeys-activity:latest
     container_name: "the_monkeys_activity"
     build:
       <<: *build-safe
@@ -553,10 +635,14 @@ services:
     networks:
       - monkeys-network
     depends_on:
-      - rabbitmq
-      - db-migrations
-      - the_monkeys_db
-      - elasticsearch-node1
+      rabbitmq:
+        condition: service_healthy
+      db-migrations:
+        condition: service_completed_successfully
+      the_monkeys_db:
+        condition: service_healthy
+      elasticsearch-node1:
+        condition: service_healthy
     ports:
       - "${MICROSERVICES_ACTIVITY_PORT}:${MICROSERVICES_ACTIVITY_INTERNAL_PORT}"
     restart: unless-stopped
@@ -582,6 +668,7 @@ services:
       start_period: 15s
 
   the_monkeys_events:
+    image: ghcr.io/the-monkeys/monkeys-event:latest
     container_name: "the_monkeys_events"
     build:
       <<: *build-safe
@@ -619,6 +706,7 @@ services:
       start_period: 15s
 
   the_monkeys_groups:
+    image: ghcr.io/the-monkeys/monkeys-group:latest
     container_name: "the_monkeys_groups"
     build:
       <<: *build-safe
@@ -656,6 +744,7 @@ services:
       start_period: 15s
 
   the_monkeys_discussions:
+    image: ghcr.io/the-monkeys/monkeys-discussion:latest
     container_name: "the_monkeys_discussions"
     build:
       <<: *build-safe

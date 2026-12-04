@@ -17,7 +17,8 @@ build verifies the model image but does not publish it. The new registry image i
 ghcr.io/the-monkeys/monkeys-topic-embeddings
 ```
 
-Pin its verified published digest in the private environment. Use the matching
+Pin its verified published digest directly in both Compose model image references
+(`the_monkeys_embeddings` and `topic-index-init`). Use the matching
 new blog image, which now contains the `topic-senses` administration executable.
 The previous pulled blog images do not contain that new executable.
 
@@ -49,7 +50,6 @@ Elasticsearch authentication. Add the following to the private server `.env`;
 replace the angle-bracket fields with actual deployment values:
 
 ```dotenv
-TOPIC_EMBEDDINGS_IMAGE=ghcr.io/the-monkeys/monkeys-topic-embeddings@sha256:<verified-digest>
 TOPIC_SEMANTICS_ENABLED=true
 TOPIC_SEMANTICS_INDEX=monkeys-topic-definitions-minilm-v1
 TOPIC_SEMANTICS_EMBEDDING_BASE_URL=http://the_monkeys_embeddings:19259

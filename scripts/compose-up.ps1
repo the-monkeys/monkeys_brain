@@ -63,7 +63,7 @@ foreach ($name in $services) {
 
 Write-Host ""
 Write-Host "=== docker compose up -d (no --build) ==="
-docker compose up -d
+docker compose up -d --pull never
 if ($LASTEXITCODE -ne 0) {
     throw "compose up failed (exit $LASTEXITCODE)"
 }
