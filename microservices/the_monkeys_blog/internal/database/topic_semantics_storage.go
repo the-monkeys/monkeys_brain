@@ -127,6 +127,13 @@ func (es *elasticsearchStorage) ListTopicSemanticSources(ctx context.Context, li
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	idField, _, _, err := es.topicPageFields(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, 0, ctx.Err()
+		}
+		return nil, 0, ErrTopicSemanticUnavailable
+	}
 	deep := offset > publicCatalogWindow-limit
 	start, size := offset, limit
 	if deep {
@@ -141,9 +148,8 @@ func (es *elasticsearchStorage) ListTopicSemanticSources(ctx context.Context, li
 	body, _ := json.Marshal(map[string]any{
 		"from": start, "size": size, "track_total_hits": true, "seq_no_primary_term": true,
 		"_source": withOptionalMetadataSource("blog_id"),
-		// mapping_v3.json declares blog_id as keyword. Never sort on _id (no
-		// doc_values), and reject an absent/mismatched ID sort value in the response.
-		"sort":  []any{map[string]any{"blog_id": "asc"}, map[string]any{"_doc": "asc"}},
+		// Existing v2 indexes use blog_id.keyword; v3 uses blog_id directly.
+		"sort":  []any{map[string]any{idField: "asc"}, map[string]any{"_doc": "asc"}},
 		"query": map[string]any{"bool": map[string]any{"filter": []any{map[string]any{"term": map[string]any{"is_draft": false}}}, "must_not": mustNot}},
 	})
 	req := esapi.SearchRequest{Index: []string{constants.ElasticsearchBlogIndex}, Body: bytes.NewReader(body)}

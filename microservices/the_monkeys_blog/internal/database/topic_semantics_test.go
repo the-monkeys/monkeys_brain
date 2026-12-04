@@ -42,6 +42,10 @@ func semanticStorage(t *testing.T, handler http.HandlerFunc) *elasticsearchStora
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Elastic-Product", "Elasticsearch")
 		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/_field_caps") {
+			w.Write([]byte(`{"fields":{"blog_id":{"keyword":{"aggregatable":true,"searchable":true}},"tags":{"keyword":{"aggregatable":true,"searchable":true}}}}`))
+			return
+		}
 		handler(w, r)
 	}))
 	t.Cleanup(server.Close)
@@ -50,6 +54,66 @@ func semanticStorage(t *testing.T, handler http.HandlerFunc) *elasticsearchStora
 		t.Fatal(err)
 	}
 	return &elasticsearchStorage{client: client, log: zap.NewNop().Sugar()}
+}
+
+func TestTopicSemanticListUsesMappedIDField(t *testing.T) {
+	for _, field := range []string{"blog_id", "blog_id.keyword"} {
+		for _, offset := range []int{0, 10000} {
+			t.Run(fmt.Sprintf("%s/offset%d", field, offset), func(t *testing.T) {
+				caps, searches, clears := 0, 0, 0
+				es := scopeStorage(t, func(r *http.Request) (*http.Response, error) {
+					switch {
+					case strings.HasSuffix(r.URL.Path, "/_field_caps"):
+						caps++
+						return scopeResponse(200, fmt.Sprintf(`{"fields":{%q:{"keyword":{"aggregatable":true,"searchable":true}},"tags":{"keyword":{"aggregatable":true,"searchable":true}}}}`, field)), nil
+					case r.Method == http.MethodDelete && r.URL.Path == "/_search/scroll":
+						clears++
+						return scopeResponse(200, `{"succeeded":true}`), nil
+					case strings.HasSuffix(r.URL.Path, "/_search"):
+						searches++
+						var query map[string]any
+						if err := json.NewDecoder(r.Body).Decode(&query); err != nil {
+							t.Fatal(err)
+						}
+						want := []any{map[string]any{field: "asc"}, map[string]any{"_doc": "asc"}}
+						if !reflect.DeepEqual(query["sort"], want) {
+							t.Errorf("sort=%v; want mapped keyword field %v", query["sort"], want)
+							return scopeResponse(400, `{"error":"Fielddata is disabled on [blog_id]"}`), nil
+						}
+						if offset == 0 {
+							body, _ := json.Marshal(map[string]any{"timed_out": false, "_shards": map[string]any{"failed": 0}, "hits": map[string]any{"total": 1, "hits": []any{map[string]any{"_id": "post1", "_seq_no": 7, "_primary_term": 3, "sort": []any{"post1", 0}, "_source": semanticFixtureSource()}}}})
+							return scopeResponse(200, string(body)), nil
+						}
+						return scopeResponse(200, `{"timed_out":false,"_shards":{"failed":0},"_scroll_id":"own-empty-scroll","hits":{"total":0,"hits":[]}}`), nil
+					default:
+						t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+						return nil, nil
+					}
+				})
+				rows, total, err := es.ListTopicSemanticSources(context.Background(), 1, offset)
+				if err != nil || caps != 1 || searches != 1 {
+					t.Fatalf("mapped list: caps=%d searches=%d err=%v", caps, searches, err)
+				}
+				if offset == 0 && (total != 1 || len(rows) != 1 || rows[0].ID != "post1" || !rows[0].PublicEligible) {
+					t.Fatal("mapped list lost its eligible source")
+				}
+				if offset != 0 && (total != 0 || len(rows) != 0 || clears != 1) {
+					t.Fatal("empty deep page was not completed and cleaned up")
+				}
+			})
+		}
+	}
+	t.Run("mapping unavailable", func(t *testing.T) {
+		es := scopeStorage(t, func(r *http.Request) (*http.Response, error) {
+			if !strings.HasSuffix(r.URL.Path, "/_field_caps") {
+				t.Error("searched without resolving a safe keyword field")
+			}
+			return scopeResponse(503, `{"error":"private upstream details"}`), nil
+		})
+		if _, _, err := es.ListTopicSemanticSources(context.Background(), 1, 0); !errors.Is(err, ErrTopicSemanticUnavailable) {
+			t.Fatalf("mapping failure did not fail closed: %v", err)
+		}
+	})
 }
 func semanticGetResponse(w http.ResponseWriter, id string, source map[string]any) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"found": true, "_id": id, "_seq_no": 7, "_primary_term": 3, "_source": source})
