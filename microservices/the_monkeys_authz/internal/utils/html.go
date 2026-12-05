@@ -308,7 +308,7 @@ func EmailVerificationHTML(firstName, lastName, username, secret string) string 
 				your web browser:
 			</p>
 
-      		<a href="` + Address + `/auth/verify-email?user=` + username + `&evpw=` + secret + `" target="_blank">` + Address + `/auth/verify-email?user=` + username + `&evpw=` + secret + `</a>
+				<a href="` + Address + `/auth/verify-email?user=` + username + `&evpw=` + secret + `" target="_blank">` + Address + `/auth/verify-email?user=` + username + `&evpw=` + secret + `</a>
 
 			<p style="color: #ed3232">
 				This link will expire in 24 hours for your security. If you

@@ -85,6 +85,7 @@ func writeCalendarEvent(b *strings.Builder, event *pb.Event) {
 		description = strings.TrimSpace(description + "\nJoin: " + event.MeetingLink)
 	}
 	b.WriteString("BEGIN:VEVENT\r\n")
+	// Preserve the UID namespace so subscribed calendars retain event identity.
 	fmt.Fprintf(b, "UID:the-monkeys-event-%d@themonkeys.live\r\n", event.Id)
 	fmt.Fprintf(b, "DTSTAMP:%s\r\n", icalStamp(time.Now()))
 	if event.UpdatedAt != nil && event.UpdatedAt.CheckValid() == nil {
@@ -100,7 +101,7 @@ func writeCalendarEvent(b *strings.Builder, event *pb.Event) {
 		fmt.Fprintf(b, "LOCATION:%s\r\n", icalEscape.Replace(event.Location))
 	}
 	if event.OrganizerUsername != "" {
-		fmt.Fprintf(b, "ORGANIZER;CN=%s:mailto:noreply@themonkeys.live\r\n",
+		fmt.Fprintf(b, "ORGANIZER;CN=%s:mailto:noreply@monkeys.com.co\r\n",
 			calendarParameter(event.OrganizerUsername))
 	}
 	if event.Status == "cancelled" {
