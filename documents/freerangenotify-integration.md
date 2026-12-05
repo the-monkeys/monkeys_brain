@@ -113,7 +113,7 @@ NEXT_PUBLIC_API_URL=http://127.0.0.1:8081/api/v1
 NEXT_PUBLIC_API_URL_V2=http://127.0.0.1:8081/api/v2
 NEXT_PUBLIC_WSS_URL=ws://127.0.0.1:8081/api/v1
 NEXT_PUBLIC_WSS_URL_V2=ws://127.0.0.1:8081/api/v2
-NEXT_PUBLIC_LIVE_URL=https://themonkeys.live
+NEXT_PUBLIC_LIVE_URL=https://monkeys.com.co
 NEXT_PUBLIC_FRN_URL=http://localhost:8080/v1
 ```
 

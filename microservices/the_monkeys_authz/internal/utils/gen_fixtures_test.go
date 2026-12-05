@@ -11,7 +11,7 @@ func TestGenFixtures(t *testing.T) {
 	if os.Getenv("GEN_FIXTURES") != "1" {
 		t.Skip("set GEN_FIXTURES=1 to regenerate test fixtures")
 	}
-	Address = "https://themonkeys.live"
+	Address = "https://monkeys.com.co"
 	root := findProjectRoot()
 
 	rp := ResetPasswordTemplate(FirstName, LastName, Token, Username)

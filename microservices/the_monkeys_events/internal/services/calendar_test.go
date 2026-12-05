@@ -32,7 +32,7 @@ func TestCalendarOrganizerParameterCannotInjectProperties(t *testing.T) {
 		StartTime: timestamppb.New(time.Date(2026, 11, 12, 13, 30, 0, 0, time.UTC)),
 		EndTime:   timestamppb.New(time.Date(2026, 11, 12, 14, 30, 0, 0, time.UTC))}
 	ics := strings.ReplaceAll(string(buildICS(event)), "\r\n ", "")
-	if !strings.Contains(ics, `ORGANIZER;CN="Doe, ^'J^'^nX-Injected:yes":mailto:noreply@themonkeys.live`) {
+	if !strings.Contains(ics, `ORGANIZER;CN="Doe, ^'J^'^nX-Injected:yes":mailto:noreply@monkeys.com.co`) {
 		t.Fatalf("unsafe or corrupt organizer parameter: %s", ics)
 	}
 	if strings.Contains(ics, "\r\nX-Injected:") {
@@ -72,7 +72,7 @@ func TestBuildICSEscapesFieldsAndIncludesJoinLink(t *testing.T) {
 		"SUMMARY:Build\\, Test\\; Ship\r\n",
 		"DESCRIPTION:Line one\\nLine two\\nJoin: https://meet.example.com/abc\r\n",
 		"LOCATION:Room 1\\, HQ\r\n",
-		"ORGANIZER;CN=dave:mailto:noreply@themonkeys.live\r\n",
+		"ORGANIZER;CN=dave:mailto:noreply@monkeys.com.co\r\n",
 		"STATUS:CONFIRMED\r\n",
 		"END:VCALENDAR\r\n",
 	}

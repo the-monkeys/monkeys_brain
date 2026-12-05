@@ -42,7 +42,7 @@ func TestResetPasswordTemplate(t *testing.T) {
 	t.Logf("Project root: %v", projectRoot)
 
 	t.Run("get html", func(t *testing.T) {
-		Address = "https://themonkeys.live"
+		Address = "https://monkeys.com.co"
 		html := ResetPasswordTemplate(FirstName, LastName, Token, Username)
 		assert.NotEmpty(t, html)
 
@@ -76,7 +76,7 @@ func TestEmailVerificationHTML(t *testing.T) {
 	t.Logf("Project root: %v", projectRoot)
 
 	t.Run("get html", func(t *testing.T) {
-		Address = "https://themonkeys.live"
+		Address = "https://monkeys.com.co"
 		html := EmailVerificationHTML(FirstName, LastName, Username, Token)
 		assert.NotEmpty(t, html)
 
@@ -98,7 +98,7 @@ func TestEmailVerificationHTML(t *testing.T) {
 
 		// Update the template to use the correct URL format
 		templateStr := string(htmlTemplate)
-		templateStr = strings.ReplaceAll(templateStr, "https:themonkeys.live", "https://themonkeys.live")
+		templateStr = strings.ReplaceAll(templateStr, "https:monkeys.com.co", "https://monkeys.com.co")
 		htmlTemplate = []byte(templateStr)
 
 		// Normalize line endings by replacing "\r\n" with "\n"
