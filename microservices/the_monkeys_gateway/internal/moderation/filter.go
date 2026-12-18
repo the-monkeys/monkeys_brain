@@ -346,6 +346,12 @@ func collect(root any, path string) []document {
 	if !ok {
 		return nil
 	}
+	// A reply is moderated through its parent discussion, not as a post itself.
+	if parent := routeTarget(path); parent != nil && parent.Kind == "discussion" && path == "/api/v1/discussions/"+parent.Id+"/replies" {
+		if id, _ := obj["public_id"].(string); id != "" {
+			return []document{{obj, parent}}
+		}
+	}
 	// Only established DTO containers are traversed. Article blocks and arbitrary
 	// user JSON are never interpreted as content identities.
 	for key, kind := range map[string]string{"blogs": "blog", "hits": "blog", "latest_news": "blog", "trending_news": "blog", "drafts": "blog", "published": "blog", "events": "event", "groups": "group", "discussions": "discussion"} {
@@ -375,6 +381,8 @@ func collect(root any, path string) []document {
 }
 func applyRating(row map[string]any, a *pb.Access) {
 	if a.Reason == "not_found" {
+		publicID, _ := row["public_id"].(string)
+		parentID, hasParent := row["parent_public_id"].(string)
 		for key := range row {
 			delete(row, key)
 		}
@@ -385,6 +393,12 @@ func applyRating(row map[string]any, a *pb.Access) {
 			row["blog"] = map[string]any{"blocks": []any{}}
 		case "discussion":
 			row["public_id"] = a.Target.Id
+			if publicID != "" {
+				row["public_id"] = publicID
+			}
+			if hasParent {
+				row["parent_public_id"] = parentID
+			}
 			row["body"] = "Content unavailable"
 			row["files"] = []any{}
 			row["replies"] = []any{}
@@ -418,6 +432,11 @@ func applyRating(row map[string]any, a *pb.Access) {
 			}
 		}
 		safe := map[string]bool{"blog_id": true, "public_id": true, "id": true, "slug": true, "canonical_slug": true, "author_username": true, "owner_account_id": true, "organizer_username": true, "organizer_account_id": true, "created_at": true, "published_time": true, "start_time": true, "end_time": true, "timezone": true, "status": true, "audience": true, "like_count": true, "reply_count": true, "liked": true, "member_count": true}
+		if a.Target.Kind == "discussion" {
+			if _, ok := row["parent_public_id"].(string); ok {
+				safe["parent_public_id"] = true
+			}
+		}
 		for key := range row {
 			if !safe[key] {
 				delete(row, key)

@@ -2,7 +2,9 @@ package blogsearch
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -29,7 +31,7 @@ const (
 	suggestLimitDefault = 5
 	suggestLimitMax     = 10
 
-	searchHTTPTimeout  = 1 * time.Second
+	searchHTTPTimeout  = 5 * time.Second
 	suggestHTTPTimeout = 300 * time.Millisecond
 
 	searchCacheTTL  = 60 * time.Second
@@ -40,8 +42,11 @@ const (
 // stay slim methods.
 type Handlers struct {
 	es    *Client
-	cache *searchcache.Cache
-	log   *zap.SugaredLogger
+	cache interface {
+		Get(context.Context, string) (string, error)
+		Set(context.Context, string, string, time.Duration)
+	}
+	log *zap.SugaredLogger
 }
 
 // RegisterRoutes wires the search-v2 (Phase 3) endpoints under the
@@ -102,22 +107,25 @@ func (h *Handlers) Search(ctx *gin.Context) {
 		limit = searchLimitMax
 	}
 
-	cursor := strings.TrimSpace(ctx.Query("cursor"))
+	cursor := ctx.Query("cursor")
+	opts := SearchOpts{Query: q, Limit: limit, Cursor: cursor, CardSnippets: ctx.Query("snippets") == "card"}
+	page, err := opts.page()
+	if err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"message": errInvalidCursor.Error()})
+		return
+	}
 
 	if !h.es.Available() {
 		ctx.JSON(http.StatusServiceUnavailable, gin.H{"message": "search temporarily unavailable"})
 		return
 	}
 
-	// Cache key intentionally lower-cases the query so equivalent
-	// searches collapse onto one entry. The cursor is included raw
-	// because pagination state has to be exact.
-	cacheKey := searchcache.CacheKey(
-		"blog:search:v2",
-		strings.ToLower(q),
-		cursor,
-		strconv.Itoa(limit),
-	)
+	// CacheKey folds all parts to lower case. Hex preserves every cursor
+	// byte and the new namespace excludes old, unbound cached responses.
+	cacheKey := searchcache.CacheKey("blog:search:v2:bound", page.QueryHash, hex.EncodeToString([]byte(cursor)), strconv.Itoa(limit))
+	if opts.CardSnippets {
+		cacheKey += ":card"
+	}
 
 	if cached, cErr := h.cache.Get(ctx.Request.Context(), cacheKey); cErr == nil && cached != "" {
 		searchcache.LogSearchEvent(h.log, searchcache.Event{
@@ -137,11 +145,11 @@ func (h *Handlers) Search(ctx *gin.Context) {
 	esCtx, cancel := context.WithTimeout(ctx.Request.Context(), searchHTTPTimeout)
 	defer cancel()
 
-	res, sErr := h.es.Search(esCtx, SearchOpts{Query: q, Limit: limit, Cursor: cursor})
+	res, sErr := h.es.search(esCtx, opts, page)
 	if sErr != nil {
 		status := http.StatusInternalServerError
 		msg := "search failed"
-		if esCtx.Err() != nil {
+		if esCtx.Err() != nil || errors.Is(sErr, context.DeadlineExceeded) {
 			status = http.StatusGatewayTimeout
 			msg = "search timed out"
 		}
@@ -150,7 +158,12 @@ func (h *Handlers) Search(ctx *gin.Context) {
 		return
 	}
 
-	body, _ := json.Marshal(res)
+	body, err := json.Marshal(res)
+	if err != nil {
+		h.log.Warnw("blogsearch v2: encode response", "err", err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"message": "search failed"})
+		return
+	}
 	h.cache.Set(ctx.Request.Context(), cacheKey, string(body), searchCacheTTL)
 
 	searchcache.LogSearchEvent(h.log, searchcache.Event{
@@ -228,7 +241,12 @@ func (h *Handlers) Suggest(ctx *gin.Context) {
 		return
 	}
 
-	body, _ := json.Marshal(gin.H{"hits": res.Hits})
+	body, err := json.Marshal(gin.H{"hits": res.Hits})
+	if err != nil {
+		h.log.Warnw("blogsearch v2: encode suggestions", "err", err)
+		ctx.JSON(http.StatusOK, gin.H{"hits": []Hit{}})
+		return
+	}
 	h.cache.Set(ctx.Request.Context(), cacheKey, string(body), suggestCacheTTL)
 
 	searchcache.LogSearchEvent(h.log, searchcache.Event{

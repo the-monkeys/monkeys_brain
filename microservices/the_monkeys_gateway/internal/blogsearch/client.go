@@ -17,14 +17,17 @@
 //     `..._v2` and `..._v3` atomically. Targeting the alias means this
 //     code keeps working through rollbacks with no redeploy.
 //
-//  3. Read-only by design. This package only issues `_search`. No bulk,
+//  3. Read-only by design. This package only issues `_field_caps` and `_search`. No bulk,
 //     no scroll, no index writes — even by accident — so it cannot
 //     corrupt the corpus during an incident.
 package blogsearch
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -37,19 +40,17 @@ import (
 // from. Centralised so the swap script and search handlers agree.
 const BlogIndexAlias = "the_monkeys_blogs"
 
-// Client wraps an Elasticsearch HTTP client with a short-deadline
+// Client wraps an Elasticsearch HTTP client with a context-bounded
 // transport. Constructed once at gateway boot.
 type Client struct {
 	es  *elasticsearch.Client
 	log *zap.SugaredLogger
 }
 
-// NewClient builds a Client. The underlying HTTP transport caps idle
-// connections and the per-request response-header timeout so a slow ES
-// node can never tie up gateway goroutines for the whole request
-// lifetime. Returns a usable (but degraded) Client on dial failure —
-// the search handler will fall back to a 503 rather than panicking the
-// gateway during a partial outage.
+// NewClient builds a Client. Caller contexts bound headers and body reads.
+// A shorter transport timeout would discard valid searches and retry them
+// within the same request budget. Returns a usable (but degraded) Client
+// on dial failure so the search handler can fall back to a 503.
 func NewClient(cfg *config.Config, log *zap.SugaredLogger) *Client {
 	// Prefer Host (OPENSEARCH_OS_HOST) so we line up with the rest of
 	// the platform — blog & activity services dial Host too. Address
@@ -66,9 +67,9 @@ func NewClient(cfg *config.Config, log *zap.SugaredLogger) *Client {
 	}
 
 	transport := &http.Transport{
-		MaxIdleConnsPerHost:   16,
-		ResponseHeaderTimeout: 800 * time.Millisecond,
-		IdleConnTimeout:       90 * time.Second,
+		MaxConnsPerHost:     32, // Queue excess work within the caller's deadline.
+		MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:     90 * time.Second,
 	}
 
 	es, err := elasticsearch.NewClient(elasticsearch.Config{
@@ -90,7 +91,9 @@ func NewClient(cfg *config.Config, log *zap.SugaredLogger) *Client {
 	if res, perr := es.Info(es.Info.WithContext(pingCtx)); perr != nil {
 		log.Warnw("blogsearch: ES ping failed at boot", "addr", addr, "err", perr)
 	} else {
-		_ = res.Body.Close()
+		if err := res.Body.Close(); err != nil {
+			log.Debugw("blogsearch: close ping response", "err", err)
+		}
 		log.Infow("blogsearch: connected", "addr", addr, "alias", BlogIndexAlias)
 	}
 
@@ -107,3 +110,43 @@ func (c *Client) Available() bool {
 // errSearchUnavailable is returned when the ES client is missing
 // (mis-config at boot). Handlers map it to 503.
 var errSearchUnavailable = errors.New("blogsearch: backend unavailable")
+
+// The read alias can move between a v2 text + keyword mapping and a v3
+// keyword mapping. Resolve only these two fields on a search cache miss.
+func (c *Client) blogIDSortField(ctx context.Context) (string, error) {
+	fields := []string{"blog_id", "blog_id.keyword"}
+	res, err := c.es.FieldCaps(
+		c.es.FieldCaps.WithContext(ctx), c.es.FieldCaps.WithIndex(BlogIndexAlias),
+		c.es.FieldCaps.WithFields(fields...), c.es.FieldCaps.WithIncludeUnmapped(true),
+	)
+	if err != nil {
+		return "", fmt.Errorf("blogsearch: field capabilities: %w", err)
+	}
+	defer c.closeResponse(res.Body)
+	if res.IsError() {
+		return "", fmt.Errorf("blogsearch: field capabilities: %s", res.Status())
+	}
+	var caps struct {
+		Fields map[string]map[string]struct {
+			Aggregatable    bool     `json:"aggregatable"`
+			NonAggregatable []string `json:"non_aggregatable_indices"`
+		} `json:"fields"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&caps); err != nil {
+		return "", fmt.Errorf("blogsearch: decode field capabilities: %w", err)
+	}
+	for _, field := range fields {
+		types := caps.Fields[field]
+		keyword := types["keyword"]
+		if len(types) == 1 && keyword.Aggregatable && len(keyword.NonAggregatable) == 0 {
+			return field, nil
+		}
+	}
+	return "", errors.New("blogsearch: no sortable blog ID field")
+}
+
+func (c *Client) closeResponse(body io.Closer) {
+	if err := body.Close(); err != nil {
+		c.log.Debugw("blogsearch: close ES response", "err", err)
+	}
+}
