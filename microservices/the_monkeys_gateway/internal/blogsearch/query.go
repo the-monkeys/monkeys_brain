@@ -3,23 +3,29 @@ package blogsearch
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/the-monkeys/the_monkeys/common/audience"
 )
 
+var errInvalidCursor = errors.New("invalid cursor")
+
 // SearchOpts captures the validated, server-side-bounded inputs the
 // caller wants to query. The HTTP handler is responsible for clamping
 // raw user input into this struct.
 type SearchOpts struct {
-	Query  string
-	Limit  int
-	Cursor string // opaque, base64(json([sort_value, blog_id])) — see encodeCursor
+	Query        string
+	Limit        int
+	Cursor       string // opaque continuation; existing sort-vector cursors remain readable
+	CardSnippets bool   // only highlight the title and summary on result cards
 }
 
 // Hit is a slim projection of an ES document plus its highlight snippets.
@@ -29,6 +35,7 @@ type Hit struct {
 	BlogID            string                 `json:"blog_id"`
 	Title             string                 `json:"title,omitempty"`
 	Summary           string                 `json:"summary,omitempty"`
+	FirstImage        string                 `json:"first_image,omitempty"`
 	Slug              string                 `json:"slug,omitempty"`
 	CanonicalSlug     string                 `json:"canonical_slug,omitempty"`
 	AuthorUsername    string                 `json:"author_username,omitempty"`
@@ -55,7 +62,7 @@ type SearchResult struct {
 //
 // Query shape (high-level):
 //
-//   - multi_match with cross_fields + AND operator across
+//   - multi_match with best_fields + AND operator across
 //     title^4, summary^2, body, tags.text^2, author_*.text^1.5.
 //   - function_score wrapping the multi_match to bias by recency
 //     (gauss decay on published_time, scale = 90d) and popularity
@@ -75,37 +82,57 @@ func (c *Client) Search(ctx context.Context, opts SearchOpts) (*SearchResult, er
 		return nil, errSearchUnavailable
 	}
 
-	body, err := buildSearchBody(opts)
+	page, err := opts.page()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, searchHTTPTimeout)
+	defer cancel()
+	return c.search(ctx, opts, page)
+}
+
+// The HTTP handler validates the page before consulting Redis.
+func (c *Client) search(ctx context.Context, opts SearchOpts, page searchCursor) (*SearchResult, error) {
+	idField, err := c.blogIDSortField(ctx)
+	if err != nil {
+		return nil, err
+	}
+	body, err := buildSearchBody(opts, page, idField)
 	if err != nil {
 		return nil, fmt.Errorf("blogsearch: build query: %w", err)
 	}
 
+	includes := []string{
+		"blog_id", "title", "summary", "slug", "canonical_slug",
+		"author_username", "author_display_name", "owner_account_id",
+		"published_time", "like_count", "view_count", "tags",
+	}
+	if opts.CardSnippets {
+		includes = append(includes, "first_image", "blog.blocks.type", "blog.blocks.data.file.url")
+	}
 	res, err := c.es.Search(
 		c.es.Search.WithContext(ctx),
 		c.es.Search.WithIndex(BlogIndexAlias),
 		c.es.Search.WithBody(bytes.NewReader(body)),
-		// Trim the wire payload — we project hits ourselves below.
-		c.es.Search.WithSourceIncludes(
-			"blog_id", "title", "summary", "slug", "canonical_slug",
-			"author_username", "author_display_name",
-			"owner_account_id", "published_time",
-			"like_count", "view_count", "tags",
-		),
+		c.es.Search.WithSourceIncludes(includes...),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("blogsearch: es search: %w", err)
 	}
-	defer func() { _ = res.Body.Close() }()
+	defer c.closeResponse(res.Body)
 
 	if res.IsError() {
 		// Read a bounded slice of the error body — never echo it to the
 		// client (could leak index names / cluster details).
-		b, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
+		b, err := io.ReadAll(io.LimitReader(res.Body, 4096))
+		if err != nil {
+			return nil, fmt.Errorf("blogsearch: read ES error: %w", err)
+		}
 		c.log.Warnw("blogsearch: es returned error", "status", res.Status(), "body", string(b))
 		return nil, fmt.Errorf("blogsearch: es error %s", res.Status())
 	}
 
-	return decodeSearch(res.Body)
+	return decodeSearch(res.Body, opts.Limit, &page)
 }
 
 // SuggestOpts is the validated input for autocomplete.
@@ -140,29 +167,27 @@ func (c *Client) Suggest(ctx context.Context, opts SuggestOpts) (*SearchResult, 
 	if err != nil {
 		return nil, fmt.Errorf("blogsearch: es suggest: %w", err)
 	}
-	defer func() { _ = res.Body.Close() }()
+	defer c.closeResponse(res.Body)
 
 	if res.IsError() {
-		b, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
+		b, err := io.ReadAll(io.LimitReader(res.Body, 4096))
+		if err != nil {
+			return nil, fmt.Errorf("blogsearch: read ES error: %w", err)
+		}
 		c.log.Warnw("blogsearch: suggest es error", "status", res.Status(), "body", string(b))
 		return nil, fmt.Errorf("blogsearch: es error %s", res.Status())
 	}
 
-	return decodeSearch(res.Body)
+	return decodeSearch(res.Body, opts.Limit, nil)
 }
 
 // buildSearchBody marshals the full v2 query body. Constructing the
 // JSON via map[string]interface{} (instead of string templates) keeps
 // us safe from injection: user input only ever enters the tree as a
 // concrete JSON string value, never as raw bytes.
-func buildSearchBody(opts SearchOpts) ([]byte, error) {
+func buildSearchBody(opts SearchOpts, page searchCursor, idField string) ([]byte, error) {
 	q := strings.TrimSpace(opts.Query)
-	if q == "" {
-		return nil, fmt.Errorf("empty query")
-	}
-
-	now := time.Now().UTC().Format(time.RFC3339)
-
+	now := time.Now().UTC().Truncate(time.Second)
 	multiMatch := map[string]interface{}{
 		"multi_match": map[string]interface{}{
 			"query": q,
@@ -189,7 +214,7 @@ func buildSearchBody(opts SearchOpts) ([]byte, error) {
 				{
 					"gauss": map[string]interface{}{
 						"published_time": map[string]interface{}{
-							"origin": now,
+							"origin": page.AsOf.Format(time.RFC3339),
 							"scale":  "90d",
 							"decay":  0.5,
 						},
@@ -225,7 +250,7 @@ func buildSearchBody(opts SearchOpts) ([]byte, error) {
 				"must": []map[string]interface{}{
 					{"term": map[string]interface{}{"is_scheduled": true}},
 					{"range": map[string]interface{}{
-						"published_time": map[string]interface{}{"gt": now},
+						"published_time": map[string]interface{}{"gt": now.Format(time.RFC3339)},
 					}},
 				},
 			},
@@ -233,9 +258,21 @@ func buildSearchBody(opts SearchOpts) ([]byte, error) {
 	}
 	mustNot = audience.AppendPublicListMustNot(mustNot)
 
+	// Body matches still rank. Only clients that render body excerpts need
+	// Elasticsearch to load and highlight the full text for every hit.
+	snippets := map[string]any{
+		"title":   map[string]any{"number_of_fragments": 0},
+		"summary": map[string]any{"number_of_fragments": 1, "fragment_size": 160},
+	}
+	fields := []string{"title", "summary"}
+	if !opts.CardSnippets {
+		snippets["body"] = map[string]any{"number_of_fragments": 1, "fragment_size": 200}
+		fields = append(fields, "body")
+	}
+
 	body := map[string]interface{}{
-		"size":             opts.Limit,
-		"track_total_hits": false, // we paginate via cursor; count is irrelevant
+		"size":             opts.Limit + 1, // One lookahead hit distinguishes a full final page.
+		"track_total_hits": false,          // we paginate via cursor; count is irrelevant
 		"query": map[string]interface{}{
 			"bool": map[string]interface{}{
 				"must":     []interface{}{functionScore},
@@ -244,26 +281,29 @@ func buildSearchBody(opts SearchOpts) ([]byte, error) {
 		},
 		"sort": []interface{}{
 			map[string]interface{}{"_score": "desc"},
-			map[string]interface{}{"blog_id": "asc"},
+			map[string]interface{}{idField: "asc"},
 		},
 		"highlight": map[string]interface{}{
 			"pre_tags":  []string{"<mark>"},
 			"post_tags": []string{"</mark>"},
-			"fields": map[string]interface{}{
-				"title":   map[string]interface{}{"number_of_fragments": 0},
-				"summary": map[string]interface{}{"number_of_fragments": 1, "fragment_size": 160},
-				"body":    map[string]interface{}{"number_of_fragments": 1, "fragment_size": 200},
+			"fields":    snippets,
+			"encoder":   "html",
+			// Rank with fuzzy matching, but extract literal snippets without
+			// repeating fuzzy expansions across autocomplete and author fields.
+			"highlight_query": map[string]interface{}{
+				"multi_match": map[string]interface{}{
+					"query":    q,
+					"fields":   fields,
+					"operator": "and",
+				},
 			},
-			"encoder": "html",
 		},
 	}
 
-	if cursor := strings.TrimSpace(opts.Cursor); cursor != "" {
-		sortVals, err := decodeCursor(cursor)
-		if err != nil {
-			return nil, fmt.Errorf("invalid cursor: %w", err)
-		}
-		body["search_after"] = sortVals
+	if len(page.After) > 0 {
+		// A changed score can move the last item across the boundary.
+		body["size"] = opts.Limit + 2
+		body["search_after"] = page.After
 	}
 
 	return json.Marshal(body)
@@ -271,8 +311,8 @@ func buildSearchBody(opts SearchOpts) ([]byte, error) {
 
 func buildSuggestBody(opts SuggestOpts) ([]byte, error) {
 	q := strings.TrimSpace(opts.Query)
-	if q == "" {
-		return nil, fmt.Errorf("empty query")
+	if q == "" || opts.Limit < 1 || opts.Limit > suggestLimitMax {
+		return nil, errors.New("invalid suggestion query or limit")
 	}
 
 	body := map[string]interface{}{
@@ -314,10 +354,11 @@ func buildSuggestBody(opts SuggestOpts) ([]byte, error) {
 // decodeSearch turns the raw ES response into a typed SearchResult.
 // Defensive: every field is type-asserted with a fall-back so a
 // schema drift on a single field does not break the entire response.
-func decodeSearch(r io.Reader) (*SearchResult, error) {
+func decodeSearch(r io.Reader, limit int, page *searchCursor) (*SearchResult, error) {
 	var raw struct {
-		Took int64 `json:"took"`
-		Hits struct {
+		TimedOut bool  `json:"timed_out"`
+		Took     int64 `json:"took"`
+		Hits     struct {
 			Total struct {
 				Value int64 `json:"value"`
 			} `json:"total"`
@@ -334,14 +375,38 @@ func decodeSearch(r io.Reader) (*SearchResult, error) {
 		return nil, fmt.Errorf("blogsearch: decode: %w", err)
 	}
 
+	if raw.TimedOut {
+		return nil, fmt.Errorf("blogsearch: ES search: %w", context.DeadlineExceeded)
+	}
+	hits := raw.Hits.Hits
+	// Legacy cursors have no ranking timestamp. Keep the original total
+	// and one lookahead result even if the boundary item moved.
+	if page != nil && len(page.After) == 2 {
+		for i, hit := range hits {
+			if asString(hit.Source["blog_id"], hit.ID) == page.After[1] {
+				hits = append(hits[:i], hits[i+1:]...)
+				break
+			}
+		}
+	}
 	out := &SearchResult{
 		Took:  raw.Took,
 		Total: raw.Hits.Total.Value,
-		Hits:  make([]Hit, 0, len(raw.Hits.Hits)),
+		Hits:  make([]Hit, 0, min(limit, len(hits))),
+	}
+	if len(hits) > limit {
+		hits = hits[:limit]
+		if page != nil {
+			page.After = hits[limit-1].Sort
+			cursor, err := page.encode()
+			if err != nil {
+				return nil, fmt.Errorf("blogsearch: encode continuation: %w", err)
+			}
+			out.NextCursor = cursor
+		}
 	}
 
-	var lastSort []interface{}
-	for _, h := range raw.Hits.Hits {
+	for _, h := range hits {
 		hit := Hit{
 			BlogID:            asString(h.Source["blog_id"], h.ID),
 			Title:             asString(h.Source["title"], ""),
@@ -358,44 +423,120 @@ func decodeSearch(r io.Reader) (*SearchResult, error) {
 			Highlight:         h.Highlight,
 			Score:             h.Score,
 		}
+		hit.FirstImage = searchImage(h.Source, hit.BlogID)
 		out.Hits = append(out.Hits, hit)
-		lastSort = h.Sort
-	}
-
-	if len(lastSort) > 0 && len(out.Hits) > 0 {
-		if enc, err := encodeCursor(lastSort); err == nil {
-			out.NextCursor = enc
-		}
 	}
 	return out, nil
 }
 
-// encodeCursor / decodeCursor wrap the ES `sort` vector in opaque
-// base64(json(...)). Opaqueness matters: callers cannot reverse-engineer
-// the underlying sort fields, which means we can change the sort
-// strategy in a future release without breaking pagination contracts.
-func encodeCursor(sortVals []interface{}) (string, error) {
-	b, err := json.Marshal(sortVals)
+// Continue reading the original sort arrays and pre-binding ranked tokens.
+// Every new page binds the rank origin and position to the normalized query.
+type searchCursor struct {
+	After     []any     `json:"after"`
+	AsOf      time.Time `json:"as_of"`
+	QueryHash string    `json:"query_hash"`
+}
+
+const maxCursorLen = 2048
+
+func (page searchCursor) validSort() bool {
+	if len(page.After) != 2 {
+		return false
+	}
+	_, validScore := page.After[0].(float64)
+	id, _ := page.After[1].(string)
+	return validScore && strings.TrimSpace(id) != ""
+}
+
+func (page searchCursor) encode() (string, error) {
+	if !page.validSort() {
+		return "", errors.New("missing or invalid ES sort position")
+	}
+	b, err := json.Marshal(page)
 	if err != nil {
 		return "", err
+	}
+	if base64.RawURLEncoding.EncodedLen(len(b)) > maxCursorLen {
+		return "", errors.New("continuation too long")
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-func decodeCursor(s string) ([]interface{}, error) {
-	b, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return nil, err
+func (opts SearchOpts) page() (searchCursor, error) {
+	var page searchCursor
+	q := strings.TrimSpace(opts.Query)
+	if q == "" || opts.Limit < 1 || opts.Limit > searchLimitMax {
+		return page, errors.New("invalid search query or limit")
 	}
-	var out []interface{}
-	if err := json.Unmarshal(b, &out); err != nil {
-		return nil, err
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ToLower(q))))
+	if opts.Cursor != "" {
+		if len(opts.Cursor) > maxCursorLen || strings.ContainsAny(opts.Cursor, "\r\n") {
+			return page, errInvalidCursor
+		}
+		b, err := base64.RawURLEncoding.Strict().DecodeString(opts.Cursor)
+		if err != nil {
+			return page, errInvalidCursor
+		}
+		b = bytes.TrimSpace(b)
+		if len(b) > 0 && b[0] == '[' {
+			err = json.Unmarshal(b, &page.After)
+		} else {
+			err = json.Unmarshal(b, &page)
+			if page.AsOf.IsZero() || (page.QueryHash != "" && page.QueryHash != hash) {
+				return page, errInvalidCursor
+			}
+		}
+		if err != nil || !page.validSort() {
+			return page, errInvalidCursor
+		}
 	}
-	// Bound on cursor shape — refuse anything that looks pathological.
-	if len(out) == 0 || len(out) > 4 {
-		return nil, fmt.Errorf("cursor arity %d out of range", len(out))
+	if page.AsOf.IsZero() {
+		page.AsOf = time.Now().UTC().Truncate(time.Second)
 	}
-	return out, nil
+	page.QueryHash = hash
+	return page, nil
+}
+
+// Only expose the article's own storage path. The existing media route
+// enforces access and serves both current uploads and legacy v1 files.
+func searchImage(source map[string]any, id string) string {
+	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\%?#") {
+		return ""
+	}
+	preview := func(value any) string {
+		raw, _ := value.(string)
+		if raw == "" || len(raw) > 4096 {
+			return ""
+		}
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "" && u.Scheme != "http" && u.Scheme != "https") {
+			return ""
+		}
+		path := strings.Replace(u.Path, "/api/v1/files/post/", "/api/v2/storage/posts/", 1)
+		prefix := "/api/v2/storage/posts/" + id + "/"
+		file, ok := strings.CutPrefix(path, prefix)
+		if !ok || file == "" || file == "." || file == ".." || strings.ContainsAny(file, "/\\%") {
+			return ""
+		}
+		return prefix + url.PathEscape(file)
+	}
+	if image := preview(source["first_image"]); image != "" {
+		return image
+	}
+	blog, _ := source["blog"].(map[string]any)
+	blocks, _ := blog["blocks"].([]any)
+	for _, item := range blocks {
+		block, _ := item.(map[string]any)
+		if block["type"] != "image" {
+			continue
+		}
+		data, _ := block["data"].(map[string]any)
+		file, _ := data["file"].(map[string]any)
+		if image := preview(file["url"]); image != "" {
+			return image
+		}
+	}
+	return ""
 }
 
 func asString(v interface{}, def string) string {

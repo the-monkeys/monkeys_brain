@@ -25,8 +25,14 @@ func TestSearchAndSuggestPassOptionalCanonicalWithoutChangingLegacySlug(t *testi
 				if present {
 					source["canonical_slug"] = "explicit-canonical-1uvwek"
 				}
-				body, _ := json.Marshal(map[string]interface{}{"hits": map[string]interface{}{"total": map[string]interface{}{"value": 1}, "hits": []interface{}{map[string]interface{}{"_source": source, "_score": 2}}}})
+				body, err := json.Marshal(map[string]interface{}{"hits": map[string]interface{}{"total": map[string]interface{}{"value": 1}, "hits": []interface{}{map[string]interface{}{"_source": source, "_score": 2}}}})
+				if err != nil {
+					t.Fatal(err)
+				}
 				es, err := elasticsearch.NewClient(elasticsearch.Config{Addresses: []string{"http://offline.invalid"}, DisableRetry: true, Transport: editorialTransport(func(req *http.Request) (*http.Response, error) {
+					if strings.HasSuffix(req.URL.Path, "/_field_caps") {
+						return &http.Response{StatusCode: 200, Header: http.Header{"X-Elastic-Product": {"Elasticsearch"}}, Body: io.NopCloser(strings.NewReader(currentCaps))}, nil
+					}
 					if !strings.Contains(req.URL.Query().Get("_source_includes"), "canonical_slug") {
 						t.Error("canonical_slug missing from search projection")
 					}
@@ -45,7 +51,10 @@ func TestSearchAndSuggestPassOptionalCanonicalWithoutChangingLegacySlug(t *testi
 				if err != nil || len(result.Hits) != 1 {
 					t.Fatalf("result=%v err=%v", result, err)
 				}
-				raw, _ := json.Marshal(result.Hits[0])
+				raw, err := json.Marshal(result.Hits[0])
+				if err != nil {
+					t.Fatal(err)
+				}
 				var hit map[string]interface{}
 				if err := json.Unmarshal(raw, &hit); err != nil {
 					t.Fatal(err)

@@ -60,6 +60,14 @@ func serve(t *testing.T, path, body string, f *fakePolicy) *httptest.ResponseRec
 	r.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 	return w
 }
+func TestSearchHidesRestrictedImages(t *testing.T) {
+	body := `{"hits":[{"blog_id":"safe","first_image":"public.jpg"},{"blog_id":"restricted","first_image":"private.jpg"}]}`
+	w := serve(t, "/api/v2/blog/search/v2", body, &fakePolicy{})
+	if !strings.Contains(w.Body.String(), "public.jpg") || strings.Contains(w.Body.String(), "private.jpg") {
+		t.Fatal(w.Body.String())
+	}
+}
+
 func TestRestrictedDetailRemovesAllRawContent(t *testing.T) {
 	raw := `{"blog_id":"restricted","title":"secret title","owner_account_id":"owner","blog":{"blocks":[{"data":{"text":"secret body","url":"secret.jpg"}}]},"first_image":"secret.jpg","first_paragraph":"secret excerpt","extra":{"url":"secret.jpg"}}`
 	w := serve(t, "/api/v2/blog/restricted", raw, &fakePolicy{})
