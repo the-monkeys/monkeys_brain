@@ -12,6 +12,9 @@ class StartupContract(unittest.TestCase):
         result = subprocess.run(['docker', 'compose', '--env-file', str(ROOT / '.env.example'), '-f', str(ROOT / 'docker-compose.yml'), 'config', '--no-env-resolution', '--format', 'json'], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, 'Compose config rejected')
         services = json.loads(result.stdout)['services']
+        self.assertIn('/_cluster/health/activity-events*?wait_for_status=yellow', services['elasticsearch-node1']['healthcheck']['test'][-1])
+        for dep in ('the_monkeys_blog', 'the_monkeys_activity', 'the_monkeys_discussions'):
+            self.assertEqual(services['the_monkeys_gateway']['depends_on'][dep]['condition'], 'service_healthy')
         for job in ('topic-definitions-init', 'topic-index-init'):
             self.assertTrue(job in services, 'Semantic startup provisioning is missing')
             self.assertEqual(services['the_monkeys_blog']['depends_on'][job]['condition'], 'service_completed_successfully')

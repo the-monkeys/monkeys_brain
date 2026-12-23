@@ -102,4 +102,13 @@ func TestOrbiterSelections(t *testing.T) {
 	if strings.Contains(call("GET", "", 200), "Private reference") {
 		t.Fatal("stale source")
 	}
+	// A temporarily unavailable database must never leak an earlier result.
+	must("ALTER TABLE orbiter_source RENAME TO offline_source")
+	if body := call("GET", "", 503); body != "" {
+		t.Fatal("database failure exposed a response body")
+	}
+	must("ALTER TABLE offline_source RENAME TO orbiter_source; UPDATE orbiter_sync SET checked_at=now()")
+	if !strings.Contains(call("GET", "", 200), "Private reference") {
+		t.Fatal("inbox did not recover")
+	}
 }

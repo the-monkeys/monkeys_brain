@@ -15,6 +15,7 @@ import (
 	"github.com/the-monkeys/the_monkeys/common/publiccatalog"
 	"github.com/the-monkeys/the_monkeys/config"
 	"github.com/the-monkeys/the_monkeys/constants"
+	"github.com/the-monkeys/the_monkeys/logger"
 )
 
 type orbiterDesk struct {
@@ -44,6 +45,18 @@ func (d orbiterDesk) handle(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
+	unavailable := func(stage string, err error) {
+		// Log the failure class only. Driver messages can contain private data.
+		var pg *pq.Error
+		reason := "database"
+		if ctx.Err() != nil {
+			reason = ctx.Err().Error()
+		} else if errors.As(err, &pg) {
+			reason = string(pg.Code)
+		}
+		logger.ZapSugar().Errorw("orbiter inbox unavailable", "stage", stage, "reason", reason)
+		c.AbortWithStatus(http.StatusServiceUnavailable)
+	}
 	if c.Request.Method == http.MethodPut {
 		var input struct {
 			Revision int     `json:"revision"`
@@ -65,7 +78,7 @@ func (d orbiterDesk) handle(c *gin.Context) {
 		if err != nil {
 			var conflict *pq.Error
 			if !errors.As(err, &conflict) || conflict.Code != "23505" {
-				c.AbortWithStatus(http.StatusServiceUnavailable)
+				unavailable("link", err)
 				return
 			}
 			c.AbortWithStatus(http.StatusConflict)
@@ -88,7 +101,7 @@ func (d orbiterDesk) handle(c *gin.Context) {
  WHERE tenant=$1 AND available AND checked_at>now()-interval '5 minutes' AND reconciled_at IS NOT NULL
  ORDER BY received_at DESC, article_id LIMIT 51 OFFSET $2`, d.tenant, page*50)
 	if err != nil {
-		c.AbortWithStatus(http.StatusServiceUnavailable)
+		unavailable("list", err)
 		return
 	}
 	defer rows.Close()
@@ -98,14 +111,14 @@ func (d orbiterDesk) handle(c *gin.Context) {
 		var rev int
 		var summary bool
 		var published *time.Time
-		if rows.Scan(&id, &rev, &title, &source, &summary, &blog, &published) != nil {
-			c.AbortWithStatus(http.StatusServiceUnavailable)
+		if err := rows.Scan(&id, &rev, &title, &source, &summary, &blog, &published); err != nil {
+			unavailable("scan", err)
 			return
 		}
 		items = append(items, gin.H{"id": id, "revision": rev, "title": title, "source_url": source, "blog_id": blog, "summary_only": summary, "published_at": published})
 	}
-	if rows.Err() != nil {
-		c.AbortWithStatus(http.StatusServiceUnavailable)
+	if err := rows.Err(); err != nil {
+		unavailable("read", err)
 		return
 	}
 	c.JSON(200, gin.H{"items": items[:min(50, len(items))], "has_more": len(items) > 50})

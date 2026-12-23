@@ -69,9 +69,11 @@ services:
     networks:
       - monkeys-network
     healthcheck:
-      test: [ "CMD", "curl", "-f", "http://localhost:${OPENSEARCH_HTTP_INTERNAL_PORT}" ]
+      # Trending reads every activity index. A wildcard also works on the first boot.
+      test: [ "CMD", "curl", "-fsS", "http://localhost:${OPENSEARCH_HTTP_INTERNAL_PORT}/_cluster/health/activity-events*?wait_for_status=yellow&timeout=2s&filter_path=status" ]
       interval: 30s
       timeout: 10s
+      start_period: 8m
       retries: 5
     restart: always
 
@@ -231,13 +233,24 @@ services:
     networks:
       - monkeys-network
     depends_on:
-      - rabbitmq
-      - db-migrations
-      - the_monkeys_db
-      - minio
-      - the_monkeys_events
-      - the_monkeys_groups
-      - the_monkeys_discussions
+      rabbitmq:
+        condition: service_started
+      db-migrations:
+        condition: service_completed_successfully
+      the_monkeys_db:
+        condition: service_started
+      minio:
+        condition: service_started
+      the_monkeys_events:
+        condition: service_started
+      the_monkeys_groups:
+        condition: service_started
+      the_monkeys_discussions:
+        condition: service_healthy
+      the_monkeys_activity:
+        condition: service_healthy
+      the_monkeys_blog:
+        condition: service_healthy
     ports:
       - "${THE_MONKEYS_GATEWAY_HTTP_PORT}:${THE_MONKEYS_GATEWAY_INTERNAL_PORT}"
     restart: unless-stopped
@@ -534,7 +547,7 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 15s
+      start_period: 5m
 
   the_monkeys_notification:
     image: ghcr.io/the-monkeys/monkeys-notification:latest

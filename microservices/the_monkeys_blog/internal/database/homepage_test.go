@@ -29,7 +29,7 @@ func homepagePage(sources []map[string]interface{}, total int, id string) map[st
 }
 
 func TestHomepageFiltersBeforePaginationAndCleansScroll(t *testing.T) {
-	sources := make([]map[string]interface{}, 100)
+	sources := make([]map[string]interface{}, homepageSmallBatch)
 	for i := range sources {
 		sources[i] = homepageSource(fmt.Sprint(i), 249)
 	}
@@ -44,6 +44,9 @@ func TestHomepageFiltersBeforePaginationAndCleansScroll(t *testing.T) {
 		if pages == 1 {
 			var q map[string]interface{}
 			_ = json.NewDecoder(req.Body).Decode(&q)
+			if q["size"] != float64(homepageSmallBatch) || homepageSmallBatch >= homepageBatch {
+				t.Fatal("latest requested a full batch for a small page")
+			}
 			if q["from"] != nil && q["from"] != float64(0) {
 				t.Fatal("candidate offset must be zero")
 			}
@@ -59,9 +62,9 @@ func TestHomepageFiltersBeforePaginationAndCleansScroll(t *testing.T) {
 					t.Errorf("missing public filter %s", f)
 				}
 			}
-			return catalogJSONResponse(t, 200, homepagePage(sources, 103, "first")), nil
+			return catalogJSONResponse(t, 200, homepagePage(sources, homepageSmallBatch+3, "first")), nil
 		}
-		return catalogJSONResponse(t, 200, homepagePage([]map[string]interface{}{homepageSource("a", 250), homepageSource("b", 250), homepageSource("c", 250)}, 103, "last")), nil
+		return catalogJSONResponse(t, 200, homepagePage([]map[string]interface{}{homepageSource("a", 250), homepageSource("b", 250), homepageSource("c", 250)}, homepageSmallBatch+3, "last")), nil
 	})
 	rows, more, err := es.GetHomepageBlogs(context.Background(), 1, 1, nil)
 	if err != nil || len(rows) != 1 || rows[0]["blog_id"] != "b" || !more || !cleaned || pages != 2 {
@@ -126,13 +129,13 @@ func TestHomepageScrollFailsClosed(t *testing.T) {
 					return scopeResponse(200, `{"succeeded":true}`), nil
 				}
 				calls++
-				sources := make([]map[string]interface{}, 100)
+				sources := make([]map[string]interface{}, homepageSmallBatch)
 				for i := range sources {
 					sources[i] = homepageSource(fmt.Sprint(i), 249)
 				}
-				page := homepagePage(sources, 101, "token")
+				page := homepagePage(sources, homepageSmallBatch+1, "token")
 				if calls == 2 {
-					page = homepagePage([]map[string]interface{}{homepageSource("valid", 250)}, 101, "last")
+					page = homepagePage([]map[string]interface{}{homepageSource("valid", 250)}, homepageSmallBatch+1, "last")
 				}
 				switch fault {
 				case "timeout":
@@ -143,10 +146,10 @@ func TestHomepageScrollFailsClosed(t *testing.T) {
 					delete(page, "_scroll_id")
 				case "changed total":
 					if calls == 2 {
-						page = homepagePage(nil, 102, "last")
+						page = homepagePage(nil, homepageSmallBatch+2, "last")
 					}
 				case "short batch":
-					page = homepagePage(nil, 101, "token")
+					page = homepagePage(nil, homepageSmallBatch+1, "token")
 				case "cancel":
 					cancel()
 				case "transport":
@@ -240,7 +243,7 @@ func TestHomepageTrendingRanksAcrossScrollBatches(t *testing.T) {
 }
 
 func TestHomepageDiscardsPartialPageAndCleansLatestContext(t *testing.T) {
-	sources := make([]map[string]interface{}, 100)
+	sources := make([]map[string]interface{}, homepageSmallBatch)
 	for i := range sources {
 		sources[i] = homepageSource(fmt.Sprint(i), 249)
 	}
@@ -259,9 +262,9 @@ func TestHomepageDiscardsPartialPageAndCleansLatestContext(t *testing.T) {
 		}
 		calls++
 		if calls == 1 {
-			return catalogJSONResponse(t, 200, homepagePage(sources, 101, "first-token")), nil
+			return catalogJSONResponse(t, 200, homepagePage(sources, homepageSmallBatch+1, "first-token")), nil
 		}
-		page := homepagePage([]map[string]interface{}{homepageSource("second", 250)}, 101, "latest-token")
+		page := homepagePage([]map[string]interface{}{homepageSource("second", 250)}, homepageSmallBatch+1, "latest-token")
 		page["timed_out"] = true
 		return catalogJSONResponse(t, 200, page), nil
 	})

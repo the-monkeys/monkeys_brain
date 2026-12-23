@@ -48,13 +48,17 @@ func storagePath(raw string) (string, error) {
 	return p, nil
 }
 
+// PostgreSQL evaluates this once per statement, skipping the full ownership
+// view when no asset is flagged. Both checks use the same transaction snapshot.
+const hasFlaggedAssets = `EXISTS (SELECT 1 FROM storage_assets WHERE is_nsfw IS TRUE)`
+
 // Each relation is additive. Flagging a group never implicitly rates posts,
 // discussions or events that merely happen to be associated with that group.
 const storeMediaRelations = `SELECT kind,target_id,checksum FROM content_media_owners`
 
 func storeTargetScanner(ctx context.Context, q storeQuery, t *pb.Target) (bool, error) {
 	var flagged bool
-	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (`+storeMediaRelations+`) relation JOIN storage_assets a ON a.checksum=relation.checksum WHERE relation.kind=$1 AND relation.target_id=$2 AND a.is_nsfw IS TRUE)`, t.Kind, t.Id).Scan(&flagged)
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (`+storeMediaRelations+`) relation JOIN storage_assets a ON a.checksum=relation.checksum WHERE relation.kind=$1 AND relation.target_id=$2 AND a.is_nsfw IS TRUE AND `+hasFlaggedAssets+`)`, t.Kind, t.Id).Scan(&flagged)
 	return flagged, err
 }
 
@@ -92,7 +96,7 @@ func storeTargetScanners(ctx context.Context, q storeQuery, targets []*pb.Target
 SELECT w.kind,w.target_id FROM wanted w
 JOIN content_media_owners relation ON relation.kind=w.kind AND relation.target_id=w.target_id
 JOIN storage_assets a ON a.checksum=relation.checksum
-WHERE a.is_nsfw IS TRUE GROUP BY w.kind,w.target_id`, pq.Array(kinds), pq.Array(ids))
+WHERE a.is_nsfw IS TRUE AND `+hasFlaggedAssets+` GROUP BY w.kind,w.target_id`, pq.Array(kinds), pq.Array(ids))
 	if err != nil {
 		return nil, err
 	}
