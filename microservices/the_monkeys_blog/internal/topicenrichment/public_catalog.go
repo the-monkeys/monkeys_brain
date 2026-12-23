@@ -3,6 +3,7 @@ package topicenrichment
 import (
 	"context"
 	"fmt"
+	"os"
 	"strconv"
 	"time"
 
@@ -82,7 +83,18 @@ func (r *SQLRegistry) PublicCatalogIDs(ctx context.Context, request publiccatalo
 	defer cancel()
 	query := `SELECT b.blog_id` + publicCatalogFrom
 	args := []any{constants.BlogStatusPublished}
-	if request.Partition != "" {
+	if request.Orbiter {
+		tenant, editor := os.Getenv("ORBITER_TENANT_ID"), os.Getenv("ORBITER_EDITOR_ACCOUNT_ID")
+		if tenant == "" || editor == "" {
+			return ids, nil
+		}
+		query += ` AND u.account_id=$2 AND b.blog_id IN (
+    SELECT s.blog_id FROM orbiter_source s JOIN orbiter_sync x USING(tenant)
+    WHERE s.tenant=$3 AND s.available AND NOT s.summary_only AND s.blog_id IS NOT NULL
+    AND x.checked_at>now()-interval '5 minutes' AND x.reconciled_at IS NOT NULL)
+    ORDER BY b.id DESC LIMIT 40`
+		args = append(args, editor, tenant)
+	} else if request.Partition != "" {
 		lower, upper, _ := request.Bounds()
 		query += ` AND b.id>$2 AND b.id<=$3 ORDER BY b.id LIMIT 500`
 		args = append(args, lower, upper)

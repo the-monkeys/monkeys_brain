@@ -142,6 +142,7 @@ func RegisterBlogRouter(router *gin.Engine, cfg *config.Config, authClient *auth
 		log:         log,
 	}
 
+	registerOrbiterDesk(router, cfg, mware.AuthRequired, rateLimiter)
 	// -------------------------------------------------- V1 API in use --------------------------------------------------
 	routes := router.Group("/api/v1/blog")
 
