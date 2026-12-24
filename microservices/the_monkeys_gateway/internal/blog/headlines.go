@@ -26,6 +26,7 @@ type headline struct {
 	Author      string     `json:"source_author,omitempty"`
 	Status      string     `json:"review_status,omitempty"`
 	Reviewed    *time.Time `json:"reviewed_at,omitempty"`
+	Generated   *time.Time `json:"generated_at,omitempty"`
 	Substantive bool       `json:"is_substantive,omitempty"`
 	Intro       string     `json:"intro,omitempty"`
 	Paragraphs  []string   `json:"paragraphs,omitempty"`
@@ -50,6 +51,19 @@ const refreshInterval = 4 * time.Second
 func (h headline) card() headline {
 	h.Paragraphs = nil
 	return h
+}
+
+func (h headline) validBrief() bool {
+	if !h.Substantive || (h.Status != "editorial_brief" && h.Status != "automated_brief") ||
+		h.Reviewed == nil || h.Reviewed.IsZero() || h.Reviewed.After(time.Now()) || len(h.Paragraphs) < 2 {
+		return false
+	}
+	for _, p := range h.Paragraphs {
+		if strings.TrimSpace(p) == "" {
+			return false
+		}
+	}
+	return true
 }
 
 // Resolve only from the same public snapshot as the listing. User-provided
@@ -218,9 +232,13 @@ func (f *headlineFeed) fetch() []headline {
 		seen[item.URL] = true
 		hash := sha256.Sum256([]byte(item.URL))
 		item.ID = fmt.Sprintf("%x", hash[:12])
-		item.Intro = ""
-		if item.Substantive && item.Status == "editorial_brief" && item.Reviewed != nil && len(item.Paragraphs) > 1 && strings.TrimSpace(item.Paragraphs[0]) != "" {
+		item.Intro, item.Generated = "", nil
+		if item.validBrief() {
 			item.Intro = item.Paragraphs[0]
+			// The reader's versioned projection shares one timestamp column.
+			if item.Status == "automated_brief" {
+				item.Generated, item.Reviewed = item.Reviewed, nil
+			}
 		} else {
 			item.Paragraphs, item.Reviewed, item.Substantive, item.Status = nil, nil, false, "headline_only"
 		}

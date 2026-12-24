@@ -191,6 +191,40 @@ func TestPublicStoryReader(t *testing.T) {
 	get("/stories/"+id, 404)
 }
 
+func TestAutomaticBrief(t *testing.T) {
+	now := time.Now().UTC().Add(-time.Hour)
+	entry := headline{
+		Publisher: "News", Title: "New article", URL: "https://example.org/brief", Published: now,
+		Status: "automated_brief", Reviewed: &now, Substantive: true, Paragraphs: []string{"Verified opening.", "Independent context."},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(gin.H{"headlines": []headline{entry}})
+	}))
+	defer srv.Close()
+	feed := &headlineFeed{endpoint: srv.URL}
+	r := gin.New()
+	r.GET("/stories", feed.serve)
+	r.GET("/stories/:id", feed.story)
+	get := func(path string) string {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w.Body.String()
+	}
+	body := get("/stories?index=1")
+	if !strings.Contains(body, "automated_brief") || !strings.Contains(body, "generated_at") || strings.Contains(body, "reviewed_at") || strings.Contains(body, "Independent context.") {
+		t.Fatal(body)
+	}
+	path := "/stories/" + feed.items[0].ID
+	if !strings.Contains(get(path), "Independent context.") {
+		t.Fatal("missing brief")
+	}
+	entry.Paragraphs[1] = "  "
+	feed.next = time.Time{}
+	if body := get(path); strings.Contains(body, "Verified opening.") || !strings.Contains(body, "headline_only") {
+		t.Fatal(body)
+	}
+}
+
 func TestClearedHeadlines(t *testing.T) {
 	valid := fmt.Sprintf(`{"headline":"Public story","source_name":"Example","source_url":"https://example.org/news","source_published_at":%q,"body":"private text"}`, time.Now().UTC().Add(-time.Hour).Format(time.RFC3339))
 	calls := 0
