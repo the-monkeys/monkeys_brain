@@ -154,9 +154,9 @@ func (f *headlineFeed) latest() []headline {
 	if f.refreshing || now.Before(f.next) {
 		return f.items
 	}
-	// An active reader can use the last public snapshot for one more interval.
-	// First reads and requests after inactivity still wait for revalidation.
-	warm := len(f.items) > 0 && now.Sub(f.next) < refreshInterval
+	// Allow one missed five-second browser poll plus scheduling jitter. Beyond
+	// twelve seconds without a refresh attempt, wait for revalidation.
+	warm := len(f.items) > 0 && now.Sub(f.next) < 2*refreshInterval
 	f.next = now.Add(refreshInterval)
 	if !warm {
 		if items := f.fetch(); items != nil {

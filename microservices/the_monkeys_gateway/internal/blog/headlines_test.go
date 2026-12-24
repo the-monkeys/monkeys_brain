@@ -28,7 +28,8 @@ func TestHeadlineFiltersDoNotWaitForRefresh(t *testing.T) {
 	defer reader.Close()
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
-	f := &headlineFeed{endpoint: reader.URL, next: time.Now().Add(-time.Second),
+	// A browser missing one five-second poll returns ten seconds after the read.
+	f := &headlineFeed{endpoint: reader.URL, next: time.Now().Add(refreshInterval - 10*time.Second),
 		items: []headline{{Title: "Recent", Publisher: "Daily", Published: time.Now()}}}
 	router := gin.New()
 	router.GET("/news", f.serve)

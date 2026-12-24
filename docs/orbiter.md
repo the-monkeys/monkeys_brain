@@ -22,6 +22,8 @@ The local reader selects those fields plus `category`, `source_author`, `paragra
 
 Pass `?limit=12` for the first twelve rows and optionally `q` to filter by publisher or title before limiting. The response includes the matching `total` for nonempty results and a `publishers` count by source before applying the optional exact `publisher` filter. An open visible page revalidates every five seconds using HTTP validators. Expanding requests 24 more entries and replaces the visible window as a unit so that new arrivals, edits and removals cannot produce overlapping pages. Incomplete or oversized upstream responses (over 8 MiB) never replace a valid snapshot.
 
+The first request and requests after at least twelve idle seconds wait for revalidation. Otherwise, when the four-second cache expires, a single background request refreshes the public results. This allows a browser to miss one five-second poll. A cold outage returns 503 with `Retry-After`.
+
 The optional feed keeps the last successful batch in memory on temporary failures, with a seven-day limit from publication. An empty batch or loss of access clears previous results. An upstream outage can delay withdrawals until the next successful read.
 
 ## Story contract
