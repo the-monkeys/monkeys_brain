@@ -43,6 +43,7 @@ var upgrader = websocket.Upgrader{
 }
 
 type BlogServiceClient struct {
+	orbiter     *orbiterDesk
 	Client      pb.BlogServiceClient
 	UserCli     *user_service.UserServiceClient
 	ActivityCli activity_pb.ActivityServiceClient
@@ -142,7 +143,7 @@ func RegisterBlogRouter(router *gin.Engine, cfg *config.Config, authClient *auth
 		log:         log,
 	}
 
-	registerOrbiterDesk(router, cfg, mware.AuthRequired, rateLimiter)
+	blogClient.orbiter = registerOrbiterDesk(router, cfg, mware.AuthRequired, rateLimiter)
 	// -------------------------------------------------- V1 API in use --------------------------------------------------
 	routes := router.Group("/api/v1/blog")
 
@@ -1842,6 +1843,7 @@ func (asc *BlogServiceClient) GetPublishedBlogByBlogId(ctx *gin.Context) {
 		return
 	}
 
+	asc.orbiter.annotate(ctx.Request.Context(), blogMap)
 	likeCount, _ := asc.UserCli.GetNoOfLikeCounts(blogId)
 	blogMap["LikeCount"] = likeCount
 

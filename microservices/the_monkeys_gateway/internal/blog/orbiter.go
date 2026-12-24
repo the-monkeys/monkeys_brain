@@ -5,8 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -23,23 +26,85 @@ type orbiterDesk struct {
 	tenant, editor string
 }
 
-func registerOrbiterDesk(r *gin.Engine, cfg *config.Config, auth, limit gin.HandlerFunc) {
+func registerOrbiterDesk(r *gin.Engine, cfg *config.Config, auth, limit gin.HandlerFunc) *orbiterDesk {
 	feed := &headlineFeed{endpoint: os.Getenv("ORBITER_HEADLINES_URL")}
 	r.GET("/api/v2/orbiter/headlines", limit, feed.serve)
 	r.GET("/api/v2/orbiter/stories/:id", limit, feed.story)
 	d := orbiterDesk{tenant: os.Getenv("ORBITER_TENANT_ID"), editor: os.Getenv("ORBITER_EDITOR_ACCOUNT_ID")}
 	if d.tenant == "" || d.editor == "" {
-		return
+		return nil
 	}
 	db, err := config.OpenOrbiterDB(cfg)
 	if err != nil {
-		return
+		return nil
 	}
 	d.db = db
 	inbox := r.Group("/api/v2/orbiter/inbox", limit, auth)
 	inbox.GET("", d.handle)
 	inbox.PUT("/:id", d.handle)
+	return &d
 }
+
+// A story's content or tags cannot opt it into the Orbiter reader.
+func (d *orbiterDesk) annotate(parent context.Context, blog map[string]any) {
+	delete(blog, "orbiter_source")
+	id, _ := blog["blog_id"].(string)
+	if d == nil || id == "" || blog["owner_account_id"] != d.editor || blog["audience"] != "public" || blog["is_draft"] != false {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, 300*time.Millisecond)
+	defer cancel()
+	var source string
+	var published *time.Time
+	err := d.db.QueryRowContext(ctx, `SELECT source_url,source_published_at
+ FROM orbiter_source s JOIN orbiter_sync USING(tenant)
+ JOIN blog b ON b.blog_id=s.blog_id JOIN user_account u ON u.id=b.user_id
+ LEFT JOIN groups g ON g.id=b.group_id
+ WHERE s.tenant=$1 AND s.blog_id=$2 AND s.available AND NOT s.summary_only
+ AND checked_at IS NOT NULL AND reconciled_at IS NOT NULL
+ AND u.account_id=$3 AND b.status=$4 AND b.audience='public'
+ AND COALESCE(g.visibility,'') NOT IN ('private','unlisted')`, d.tenant, id, d.editor, constants.BlogStatusPublished).Scan(&source, &published)
+	if err != nil {
+		return // Optional attribution must never take down an article.
+	}
+	doc, _ := blog["blog"].(map[string]any)
+	blocks, _ := doc["blocks"].([]any)
+	if credit := publicCredit(source, published, blocks); credit != nil {
+		blog["orbiter_source"] = credit
+	}
+}
+
+// Only a dedicated, already public citation can supply a link or named byline.
+// A private inbox URL, title, or captured text must never be copied into a post.
+var sourceLine = regexp.MustCompile(`^Source: ([^<>·\r\n]{1,150}?)(?: · By ([^<>·\r\n]{1,150}?))?(?:, [0-9]{1,2} [A-Za-z]+ [0-9]{4})?\. (https?://[^\s<>]+)$`)
+
+func publicCredit(source string, published *time.Time, blocks []any) gin.H {
+	u, err := url.Parse(source)
+	if err != nil || u.User != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return nil
+	}
+	credit := gin.H{"publisher": strings.TrimPrefix(u.Hostname(), "www."), "published_at": published}
+	if len(blocks) == 0 {
+		return credit
+	}
+	last, _ := blocks[len(blocks)-1].(map[string]any)
+	data, _ := last["data"].(map[string]any)
+	text, _ := data["text"].(string)
+	// Some captured URLs join an origin ending in "/" to an absolute path.
+	// Keep the original authority, escaping, query and fragment intact.
+	normalized := source
+	if strings.HasPrefix(u.EscapedPath(), "//") {
+		normalized = strings.Replace(source, "://"+u.Host+"//", "://"+u.Host+"/", 1)
+	}
+	if m := sourceLine.FindStringSubmatch(strings.TrimSpace(text)); last["type"] == "paragraph" && m != nil && (m[3] == source || m[3] == normalized) {
+		credit["publisher"], credit["url"] = m[1], m[3]
+		if m[2] != "" && !strings.EqualFold(m[1], m[2]) {
+			credit["author"] = m[2]
+		}
+	}
+	return credit
+}
+
 func (d orbiterDesk) handle(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
 	if d.editor == "" || d.tenant == "" || c.GetString("accountId") != d.editor {

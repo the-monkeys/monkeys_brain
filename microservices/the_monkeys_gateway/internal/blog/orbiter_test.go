@@ -29,6 +29,41 @@ func TestOrbiterEditorRejectsNonOwnerBeforeAccess(t *testing.T) {
 	}
 }
 
+func TestOrbiterPublicCredit(t *testing.T) {
+	const url = "https://www.example.org/reports/story"
+	for _, tc := range []struct{ line, publisher, author string }{
+		{"Source: Example Press, 20 November 2026. " + url, "Example Press", ""},
+		{"Source: Example Press · By Jo Lin, 20 November 2026. " + url, "Example Press", "Jo Lin"},
+		{"Source: Example Press · By Example Press. " + url, "Example Press", ""},
+		{"Source: Different. https://www.example.org/other", "example.org", ""},
+		{"Read more. " + url, "example.org", ""},
+	} {
+		blocks := []any{map[string]any{"type": "paragraph", "data": map[string]any{"text": tc.line}}}
+		got := publicCredit(url, nil, blocks)
+		author, _ := got["author"].(string)
+		if got["publisher"] != tc.publisher || author != tc.author || (got["url"] == url) != (tc.publisher == "Example Press") {
+			t.Errorf("unexpected credit for %q: %v", tc.line, got)
+		}
+	}
+	if publicCredit("javascript:alert(1)", nil, nil) != nil {
+		t.Fatal("accepted unsafe source")
+	}
+	cited := []any{map[string]any{"type": "paragraph", "data": map[string]any{"text": "Source: Example Press, 8 March 2026. " + url}}}
+	if publicCredit("https://www.example.org//reports/story", nil, cited)["url"] != url {
+		t.Fatal("lost the public source link due to a doubled leading slash")
+	}
+	if publicCredit(url+"?private=query", nil, cited)["url"] != nil {
+		t.Fatal("linked a different source")
+	}
+	for _, desk := range []*orbiterDesk{nil, {editor: "editor"}} {
+		item := gin.H{"blog_id": "post", "owner_account_id": "someone", "audience": "public", "is_draft": false, "orbiter_source": "forged"}
+		desk.annotate(t.Context(), item)
+		if _, ok := item["orbiter_source"]; ok {
+			t.Fatal("ordinary article acquired Orbiter branding")
+		}
+	}
+}
+
 func TestOrbiterSelections(t *testing.T) {
 	dsn := os.Getenv("ORBITER_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -91,10 +126,19 @@ func TestOrbiterSelections(t *testing.T) {
 	call("PUT", `{"revision":1,"blog_id":"mine"}`, 409)
 	call("PUT", `{"revision":2}`, 400)
 	put("mine", 204)
+	article := gin.H{"blog_id": "mine", "owner_account_id": "editor", "is_draft": false, "audience": "public"}
+	desk.annotate(t.Context(), article)
+	if credit, ok := article["orbiter_source"].(gin.H); !ok || credit["publisher"] != "example.com" || credit["url"] != nil {
+		t.Fatal("expected only public source attribution")
+	}
 	if !strings.Contains(call("GET", "", 200), `"blog_id":"mine"`) {
 		t.Fatal("not linked")
 	}
 	put("", 204)
+	desk.annotate(t.Context(), article)
+	if article["orbiter_source"] != nil {
+		t.Fatal("unlinked article retained attribution")
+	}
 	must("UPDATE orbiter_source SET summary_only=true")
 	put("mine", 409)
 	must("UPDATE orbiter_source SET summary_only=false;UPDATE orbiter_sync SET checked_at=now()-interval '6 minutes'")
