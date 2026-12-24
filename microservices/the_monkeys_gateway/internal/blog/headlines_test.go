@@ -1,0 +1,172 @@
+package blog
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+)
+
+func TestHeadlineUpdatesBeyondFirstHundred(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	batch := make([]headline, 0, 501)
+	for i := 0; i < 501; i++ {
+		batch = append(batch, headline{Title: fmt.Sprintf("Report %03d", i), Publisher: "Daily News", URL: fmt.Sprintf("https://example.org/%d", i), Published: now.Add(-time.Duration(i) * time.Minute)})
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(gin.H{"headlines": batch})
+	}))
+	defer server.Close()
+	feed := &headlineFeed{endpoint: server.URL}
+	read := func(query, tag string, count, total int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("GET", "/orbiter/headlines"+query, nil)
+		c.Request.Header.Set("If-None-Match", tag)
+		feed.serve(c)
+		c.Writer.WriteHeaderNow()
+		if count == -1 {
+			if w.Code != http.StatusNotModified || w.Body.Len() != 0 {
+				t.Fatal("unchanged feed was downloaded again")
+			}
+			return ""
+		}
+		var got struct {
+			Headlines []headline
+			Total     int
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got.Headlines) != count || got.Total != total {
+			t.Fatalf("status %d, rows %d, total %d", w.Code, len(got.Headlines), got.Total)
+		}
+		return w.Header().Get("ETag")
+	}
+	tag := read("?limit=6", "", 6, 501)
+	read("?limit=6", tag, -1, 0)
+	read("?limit=501", "", 501, 501)
+	read("?q=REPORT+500&limit=6", "", 1, 1)
+	read("?q=daily&limit=30", "", 30, 501)
+	read("?publisher=Daily+News&limit=12", "", 12, 501)
+	read("?publisher=Daily", "", 0, 0)
+	batch[0].Title = "Updated"
+	feed.next = time.Time{}
+	updated := read("?limit=6", tag, 6, 501)
+	if updated == tag {
+		t.Fatal("same URL revision did not refresh")
+	}
+	batch = batch[1:]
+	feed.next = time.Time{}
+	read("?limit=6", updated, 6, 500)
+	read("?q=updated", "", 0, 0)
+}
+
+func TestPublicStoryReader(t *testing.T) {
+	now := time.Now().UTC().Add(-time.Hour)
+	story := headline{Title: "Offshore wind", Publisher: "News", URL: "https://example.org/one", Published: now, Category: "Energy", Substantive: true, Status: "editorial_brief", Reviewed: &now, Paragraphs: []string{"Opening.", "Second paragraph."}}
+	second := story
+	second.URL = "https://example.org/two"
+	second.Status = "headline_only"
+	second.Paragraphs = []string{"must never leak"}
+	batch := []headline{story, second}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(gin.H{"headlines": batch})
+	}))
+	defer srv.Close()
+	f := &headlineFeed{endpoint: srv.URL}
+	r := gin.New()
+	r.GET("/headlines", f.serve)
+	r.GET("/stories/:id", f.story)
+	get := func(path string, code int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != code || strings.Contains(w.Body.String(), "must never leak") {
+			t.Fatalf("%s %d %s", path, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	body := get("/headlines", 200)
+	if strings.Contains(body, "Second paragraph") || !strings.Contains(body, "Opening.") {
+		t.Fatal(body)
+	}
+	id := f.items[0].ID
+	if len(id) != 24 || id == f.items[1].ID {
+		t.Fatal("ambiguous story keys")
+	}
+	if !strings.Contains(get("/stories/"+id, 200), "Second paragraph.") {
+		t.Fatal("missing story")
+	}
+	if index := get("/headlines?index=1", 200); strings.Contains(index, "example.org/two") || !strings.Contains(index, id) {
+		t.Fatal(index)
+	}
+	get("/stories/"+f.items[1].ID, 200)
+	batch[0].Title = "Updated"
+	f.next = time.Time{}
+	if !strings.Contains(get("/stories/"+id, 200), "Updated") {
+		t.Fatal("unstable key")
+	}
+	batch = batch[1:]
+	f.next = time.Time{}
+	get("/stories/"+id, 404)
+}
+
+func TestClearedHeadlines(t *testing.T) {
+	valid := fmt.Sprintf(`{"headline":"Public story","source_name":"Example","source_url":"https://example.org/news","source_published_at":%q,"body":"private text"}`, time.Now().UTC().Add(-time.Hour).Format(time.RFC3339))
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" || r.URL.RawQuery != "" {
+			t.Error("forwarded visitor data")
+		}
+		switch calls {
+		case 1:
+			fmt.Fprintf(w, `{"headlines":[%s,%s,%s,%s]}`, valid, valid, strings.Replace(valid, "https://example.org/news", "javascript:alert(1)", 1), strings.Replace(valid, "https://example.org/news", "https://secret@example.org/path", 1))
+		case 2:
+			w.WriteHeader(503)
+		case 3:
+			fmt.Fprint(w, `{"headlines":[]}`)
+		default:
+			w.WriteHeader(403)
+		}
+	}))
+	defer server.Close()
+	feed := &headlineFeed{endpoint: server.URL}
+	read := func() string {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("GET", "/api/v2/orbiter/headlines?private=1", nil)
+		c.Request.Header.Set("Cookie", "session=example")
+		c.Request.Header.Set("Authorization", "example")
+		feed.serve(c)
+		if w.Code != 200 {
+			t.Fatal(w.Code)
+		}
+		return w.Body.String()
+	}
+	initial := read()
+	if strings.Count(initial, "Public story") != 1 || strings.Contains(initial, "private") || read() != initial || calls != 1 {
+		t.Fatal(initial, calls)
+	}
+	feed.next = time.Time{}
+	if read() != initial || calls != 2 {
+		t.Fatal("outage lost headlines")
+	}
+	feed.next = time.Time{}
+	if read() != `{"headlines":[]}` {
+		t.Fatal("withdrawal retained")
+	}
+	feed.next = time.Time{}
+	feed.items = []headline{{Title: "withdrawn", Published: time.Now()}}
+	if read() != `{"headlines":[]}` {
+		t.Fatal("forbidden feed exposed")
+	}
+	feed.items = []headline{{Title: "expired", Published: time.Now().Add(-8 * 24 * time.Hour)}}
+	if read() != `{"headlines":[]}` {
+		t.Fatal("expired story served from cache")
+	}
+}

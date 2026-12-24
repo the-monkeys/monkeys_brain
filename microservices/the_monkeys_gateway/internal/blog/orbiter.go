@@ -24,6 +24,9 @@ type orbiterDesk struct {
 }
 
 func registerOrbiterDesk(r *gin.Engine, cfg *config.Config, auth, limit gin.HandlerFunc) {
+	feed := &headlineFeed{endpoint: os.Getenv("ORBITER_HEADLINES_URL")}
+	r.GET("/api/v2/orbiter/headlines", limit, feed.serve)
+	r.GET("/api/v2/orbiter/stories/:id", limit, feed.story)
 	d := orbiterDesk{tenant: os.Getenv("ORBITER_TENANT_ID"), editor: os.Getenv("ORBITER_EDITOR_ACCOUNT_ID")}
 	if d.tenant == "" || d.editor == "" {
 		return

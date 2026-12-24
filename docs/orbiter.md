@@ -12,6 +12,33 @@ Apply migration 27 in the existing application database before activation. Use t
 | Blog, Gateway and Next.js server | `ORBITER_EDITOR_ACCOUNT_ID` | One authorized Monkeys account ID. The gateway enforces the identity from its authenticated session. |
 | Blog only | `ORBITER_URL` | Orbiter origin without a path. Use HTTPS on a private network. Plain HTTP is limited to loopback on the same host or network namespace. |
 | Blog only | `ORBITER_API_KEY` | Private tenant key injected by the service secret manager. Keep it out of shared env files, public variables and browser code. |
+| Gateway only | `ORBITER_HEADLINES_URL` | Optional server-side URL for an explicitly cleared public feed. Leave unset for the original briefs-only experience. Use a trusted internal service or HTTPS. Never point this to the private content API. |
+
+## Public news and on-site reading
+
+The Gateway reads a complete seven-day public snapshot on demand, shared across visitors for four seconds per process. `GET /api/v2/orbiter/headlines` returns `{"headlines":[]}` when disabled. The upstream reader supplies `headlines` in descending publication order with `source_url` as the stable tie breaker. Each row requires `headline`, `source_name`, a direct HTTPS `source_url` without credentials, query or fragment, and RFC 3339 `source_published_at`. Never point the Gateway at the private inbox.
+
+The local reader selects those fields plus `category`, `source_author`, `paragraphs`, `is_substantive`, `review_status`, `reviewed_at`, `image_url` and `image_credit` from Orbiter's `monkeys_reader.public_stories` view. The old `cleared_headlines` projection remains available. Orbiter checks the current revision automatically on every read. An enabled, approved public source, eligible article path and valid source timestamp are required. Restricted, rejected, withdrawn, blocked and summary-only items stay out. A matching reviewed title takes precedence. Source onboarding still requires approval. The external view and reader configuration must be present wherever this feature is enabled.
+
+Pass `?limit=12` for the first twelve rows and optionally `q` to filter by publisher or title before limiting. The response includes the matching `total` for nonempty results and a `publishers` count by source before applying the optional exact `publisher` filter. An open visible page revalidates every five seconds using HTTP validators. Expanding requests 24 more entries and replaces the visible window as a unit so that new arrivals, edits and removals cannot produce overlapping pages. Incomplete or oversized upstream responses (over 8 MiB) never replace a valid snapshot.
+
+The optional feed keeps the last successful batch in memory on temporary failures, with a seven-day limit from publication. An empty batch or loss of access clears previous results. An upstream outage can delay withdrawals until the next successful read.
+
+## Story contract
+
+The Gateway derives `story_id` from the first 12 bytes of SHA-256 of the exact source URL, encoded as lowercase hexadecimal. The list includes an introductory paragraph only for eligible original briefs. Use `category` for section filtering and `index=1` to list only indexable briefs. `GET /api/v2/orbiter/stories/{story_id}` returns `story` and up to four current `related` cards from the same section. It returns 404 for missing, withdrawn or expired items. It never fetches a submitted URL.
+
+Deploy the public projection and compatible reader before the gateway, then the UI. The rehearsal uses an existing local adapter outside the versioned gateway. Its read-only public query is
+
+```sql
+SELECT headline, source_name, source_url, source_published_at, category,
+       source_author, paragraphs, is_substantive, review_status, reviewed_at,
+       image_url, image_credit
+FROM monkeys_reader.public_stories
+ORDER BY source_published_at DESC, source_url ASC
+```
+
+An `editorial_brief` needs an explicit substantive flag, publication timestamp and at least two original paragraphs. Source bylines credit the original publisher's work. No original publisher bodies are republished. Other entries are marked **News wire**, stay on Monkeys and carry noindex. A publisher link is optional for the reader. Only substantive briefs receive NewsArticle markup and a sitemap entry. The current seven-day source window also limits story URL lifetime. A durable public archive would need an explicit retention and withdrawal policy on the Orbiter side. Existing Monkeys blog pages retain their URLs.
 
 Use an Orbiter version supporting visible-only reads and the tenant visibility stream. A missing endpoint prevents sync. Check that Blog can reach the correct host from its own network namespace.
 
@@ -23,8 +50,12 @@ Use an Orbiter version supporting visible-only reads and the tenant visibility s
 
 The public feed uses the anonymous catalog and its moderation checks. Each story keeps its existing canonical URL and sitemap entry. The Orbiter collection is indexable only with eligible stories. No captured text or private source URL is served from this feed.
 
+For a linked brief, put the credit in its own final plain-text paragraph, for example `Source: Example Press · By Jo Lin, 20 November 2026. https://example.org/story`. Omit ` · By Jo Lin` if the publisher gives no personal byline. The reader moves this citation to the header only if the URL matches the selected reference. It uses the original publication date from Orbiter. The Monkeys author and publication date remain separate. Without a matching credit, the reader shows the source domain and leaves the article text intact.
+
 ## Recovery
 
-Blog saves the two opaque cursors and private rows in one transaction. It polls every five seconds while idle, drains a backlog in bounded pages and backs off on failure. A visible-only scan covers initial data and missed grants every 30 minutes. Stale checkpoints suppress the desk and collection after five minutes. A withdrawn or superseded record loses its selection. Restoration requires a fresh review.
+Blog saves the two opaque cursors and private rows in one transaction. It polls every five seconds while idle, drains a backlog in bounded pages and backs off on failure. A visible-only scan covers initial data and missed grants every 30 minutes.
+
+During an Orbiter outage the public feed keeps showing previously approved Monkeys stories. Monkeys still checks publication, audience and moderation on every read. After five minutes without a successful check, the private inbox hides sources and blocks new selections. Upstream withdrawals and revisions take effect when sync processes them. A withdrawn or superseded record loses its selection. Restoration requires a fresh review.
 
 To test the database path, set `ORBITER_TEST_DATABASE_URL` to a disposable PostgreSQL database and run `go test ./microservices/the_monkeys_blog/internal/orbiter ./microservices/the_monkeys_gateway/internal/blog`. The isolated live grant test requires a disposable tenant. Never point tests at production.
