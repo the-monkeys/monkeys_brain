@@ -42,6 +42,7 @@ type headlineFeed struct {
 }
 
 const headlineLifetime = 7 * 24 * time.Hour
+const refreshInterval = 4 * time.Second
 
 func (h headline) card() headline {
 	h.Paragraphs = nil
@@ -52,7 +53,10 @@ func (h headline) card() headline {
 // URLs, inbox rows and publisher pages are never requested by the reader.
 func (f *headlineFeed) story(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	items := f.latest()
+	items := f.snapshot(c)
+	if items == nil {
+		return
+	}
 	cutoff := time.Now().Add(-headlineLifetime)
 	for _, item := range items {
 		if item.ID != c.Param("id") || !item.Published.After(cutoff) {
@@ -74,7 +78,10 @@ func (f *headlineFeed) story(c *gin.Context) {
 }
 
 func (f *headlineFeed) serve(c *gin.Context) {
-	items := f.latest()
+	items := f.snapshot(c)
+	if items == nil {
+		return
+	}
 	limit, err := strconv.Atoi(c.Query("limit"))
 	if err != nil || limit < 1 || limit > len(items) {
 		limit = len(items)
@@ -126,18 +133,31 @@ func (f *headlineFeed) serve(c *gin.Context) {
 	c.Data(http.StatusOK, "application/json; charset=utf-8", body)
 }
 
+func (f *headlineFeed) snapshot(c *gin.Context) []headline {
+	if f.endpoint == "" {
+		return []headline{}
+	}
+	items := f.latest()
+	if items == nil {
+		// No successful read yet. A temporary outage cannot confirm a removal.
+		c.Header("Cache-Control", "no-store")
+		c.Header("Retry-After", strconv.Itoa(int(refreshInterval/time.Second)))
+		c.Status(http.StatusServiceUnavailable)
+	}
+	return items
+}
+
 func (f *headlineFeed) latest() []headline {
-	const interval = 4 * time.Second
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	now := time.Now()
-	if f.endpoint == "" || f.refreshing || now.Before(f.next) {
+	if f.refreshing || now.Before(f.next) {
 		return f.items
 	}
 	// An active reader can use the last public snapshot for one more interval.
 	// First reads and requests after inactivity still wait for revalidation.
-	warm := len(f.items) > 0 && now.Sub(f.next) < interval
-	f.next = now.Add(interval)
+	warm := len(f.items) > 0 && now.Sub(f.next) < refreshInterval
+	f.next = now.Add(refreshInterval)
 	if !warm {
 		if items := f.fetch(); items != nil {
 			f.items = items

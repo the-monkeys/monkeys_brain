@@ -120,6 +120,24 @@ func TestHeadlineUpdatesBeyondFirstHundred(t *testing.T) {
 	read("?q=updated", "", 0, 0)
 }
 
+func TestHeadlineColdOutageIsNotAWithdrawal(t *testing.T) {
+	reader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer reader.Close()
+	feed := &headlineFeed{endpoint: reader.URL}
+	router := gin.New()
+	router.GET("/news", feed.serve)
+	router.GET("/news/:id", feed.story)
+	for _, path := range []string{"/news", "/news/123"} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != http.StatusServiceUnavailable || w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("temporary reader failure for %s returned %d", path, w.Code)
+		}
+	}
+}
+
 func TestPublicStoryReader(t *testing.T) {
 	now := time.Now().UTC().Add(-time.Hour)
 	story := headline{Title: "Offshore wind", Publisher: "News", URL: "https://example.org/one", Published: now, Category: "Energy", Substantive: true, Status: "editorial_brief", Reviewed: &now, Paragraphs: []string{"Opening.", "Second paragraph."}}
