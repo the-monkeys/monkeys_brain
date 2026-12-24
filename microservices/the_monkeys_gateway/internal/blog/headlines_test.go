@@ -191,6 +191,45 @@ func TestPublicStoryReader(t *testing.T) {
 	get("/stories/"+id, 404)
 }
 
+func TestHeadlineLaunchBoundary(t *testing.T) {
+	const cutoff = "2020-12-24T00:00:00+05:30"
+	before := "2020-12-23T18:29:59Z"
+	stamp := "2020-12-24T03:00:00Z"
+	makeRow := func(name, published, first string) gin.H {
+		row := gin.H{"headline": name, "source_url": "https://example.org/" + name, "source_name": "Daily",
+			"source_published_at": published, "reviewed_at": stamp, "review_status": "editorial_brief",
+			"paragraphs": []string{"First", "Second"}, "is_substantive": true, "seo_eligible": true}
+		if first != "" {
+			row["first_seen_at"] = first
+		}
+		return row
+	}
+	rows := []gin.H{makeRow("launch", cutoff, cutoff), makeRow("imported", before, stamp), makeRow("recapture", stamp, before), makeRow("unknown", stamp, "")}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(gin.H{"headlines": rows}) }))
+	defer srv.Close()
+	for _, s := range []string{cutoff, "", "invalid"} {
+		t.Setenv("ORBITER_SEO_START_AT", s)
+		f := &headlineFeed{endpoint: srv.URL}
+		router := gin.New()
+		router.GET("/news", f.serve)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "/news?index=1", nil))
+		var got struct {
+			Headlines []struct {
+				SEO bool `json:"seo_eligible"`
+			}
+		}
+		if json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got.Headlines) != 4 {
+			t.Fatal("archive missing", w.Body.String())
+		}
+		for i, h := range got.Headlines {
+			if h.SEO != (s == cutoff && i == 0) {
+				t.Fatalf("cutoff %q row %d indexable %v", s, i, h.SEO)
+			}
+		}
+	}
+}
+
 func TestAutomaticBrief(t *testing.T) {
 	now := time.Now().UTC().Add(-time.Hour)
 	entry := headline{

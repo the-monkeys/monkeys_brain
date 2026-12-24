@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +28,8 @@ type headline struct {
 	Status      string     `json:"review_status,omitempty"`
 	Reviewed    *time.Time `json:"reviewed_at,omitempty"`
 	Generated   *time.Time `json:"generated_at,omitempty"`
+	FirstSeen   *time.Time `json:"first_seen_at,omitempty"`
+	Indexable   bool       `json:"seo_eligible"`
 	Substantive bool       `json:"is_substantive,omitempty"`
 	Intro       string     `json:"intro,omitempty"`
 	Paragraphs  []string   `json:"paragraphs,omitempty"`
@@ -221,11 +224,14 @@ func (f *headlineFeed) fetch() []headline {
 		return nil
 	}
 	seen := map[string]bool{}
+	// A missing or invalid launch time must never index the archive.
+	launch, _ := time.Parse(time.RFC3339, os.Getenv("ORBITER_SEO_START_AT"))
+	now := time.Now()
 	items := make([]headline, 0, len(page.Headlines))
 	for _, item := range page.Headlines {
 		u, err := url.Parse(item.URL)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-			seen[item.URL] || item.Published.IsZero() || item.Published.After(time.Now()) ||
+			seen[item.URL] || item.Published.IsZero() || item.Published.After(now) ||
 			strings.TrimSpace(item.Title) == "" || strings.TrimSpace(item.Publisher) == "" {
 			continue
 		}
@@ -242,6 +248,9 @@ func (f *headlineFeed) fetch() []headline {
 		} else {
 			item.Paragraphs, item.Reviewed, item.Substantive, item.Status = nil, nil, false, "headline_only"
 		}
+		item.Indexable = item.Substantive && !launch.IsZero() && !item.Published.Before(launch) &&
+			item.FirstSeen != nil && !item.FirstSeen.Before(launch) && !item.FirstSeen.After(now)
+		item.FirstSeen = nil // Keep capture history internal.
 		if img, err := url.Parse(item.Image); err != nil || img.Scheme != "https" || img.Hostname() == "" || img.User != nil || strings.TrimSpace(item.Credit) == "" {
 			item.Image, item.Credit = "", ""
 		}
