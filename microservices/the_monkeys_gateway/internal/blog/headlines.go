@@ -39,9 +39,12 @@ type headlineFeed struct {
 	next       time.Time
 	refreshing bool
 	items      []headline
+	verified   time.Time
 }
 
-const headlineLifetime = 7 * 24 * time.Hour
+// A long outage limits how long we trust old permissions, not how long
+// an eligible story can live. A successful refresh renews the whole snapshot.
+const maxUnverifiedAge = 7 * 24 * time.Hour
 const refreshInterval = 4 * time.Second
 
 func (h headline) card() headline {
@@ -57,14 +60,13 @@ func (f *headlineFeed) story(c *gin.Context) {
 	if items == nil {
 		return
 	}
-	cutoff := time.Now().Add(-headlineLifetime)
 	for _, item := range items {
-		if item.ID != c.Param("id") || !item.Published.After(cutoff) {
+		if item.ID != c.Param("id") {
 			continue
 		}
 		related := make([]headline, 0, 4)
 		for _, other := range items {
-			if other.ID != item.ID && other.Category == item.Category && other.Published.After(cutoff) {
+			if other.ID != item.ID && other.Category == item.Category {
 				related = append(related, other.card())
 				if len(related) == 4 {
 					break
@@ -92,13 +94,10 @@ func (f *headlineFeed) serve(c *gin.Context) {
 	indexOnly := c.Query("index") == "1"
 	publishers := make(map[string]int)
 	categories := make(map[string]int)
-	// The public projection expires seven days after source publication,
-	// including during an outage. Do not mutate the shared cached slice.
-	cutoff := time.Now().Add(-headlineLifetime)
 	visible := make([]headline, 0, limit)
 	total := 0
 	for _, item := range items {
-		if !item.Published.After(cutoff) || (indexOnly && !item.Substantive) || (query != "" && !strings.Contains(strings.ToLower(item.Title+" "+item.Publisher+" "+item.Category+" "+item.Author), query)) {
+		if (indexOnly && !item.Substantive) || (query != "" && !strings.Contains(strings.ToLower(item.Title+" "+item.Publisher+" "+item.Category+" "+item.Author), query)) {
 			continue
 		}
 		if item.Category != "" {
@@ -151,6 +150,9 @@ func (f *headlineFeed) latest() []headline {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	now := time.Now()
+	if !f.verified.IsZero() && now.Sub(f.verified) >= maxUnverifiedAge {
+		f.items = nil
+	}
 	if f.refreshing || now.Before(f.next) {
 		return f.items
 	}
@@ -160,7 +162,7 @@ func (f *headlineFeed) latest() []headline {
 	f.next = now.Add(refreshInterval)
 	if !warm {
 		if items := f.fetch(); items != nil {
-			f.items = items
+			f.items, f.verified = items, time.Now()
 		}
 		return f.items
 	}
@@ -170,7 +172,7 @@ func (f *headlineFeed) latest() []headline {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if items != nil {
-			f.items = items
+			f.items, f.verified = items, time.Now()
 		}
 		f.refreshing = false
 	}()
@@ -198,7 +200,7 @@ func (f *headlineFeed) fetch() []headline {
 	var page struct {
 		Headlines []headline `json:"headlines"`
 	}
-	// Bound the complete seven-day public snapshot by bytes, not article count.
+	// Bound the public snapshot by bytes, not publication date.
 	const limit = 8 << 20
 	body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil || len(body) > limit || json.Unmarshal(body, &page) != nil || page.Headlines == nil {

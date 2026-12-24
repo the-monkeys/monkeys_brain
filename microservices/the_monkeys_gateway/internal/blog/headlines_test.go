@@ -140,7 +140,8 @@ func TestHeadlineColdOutageIsNotAWithdrawal(t *testing.T) {
 }
 
 func TestPublicStoryReader(t *testing.T) {
-	now := time.Now().UTC().Add(-time.Hour)
+	// An active story stays available regardless of publication age.
+	now := time.Now().UTC().Add(-90 * 24 * time.Hour)
 	story := headline{Title: "Offshore wind", Publisher: "News", URL: "https://example.org/one", Published: now, Category: "Energy", Substantive: true, Status: "editorial_brief", Reviewed: &now, Paragraphs: []string{"Opening.", "Second paragraph."}}
 	second := story
 	second.URL = "https://example.org/two"
@@ -172,8 +173,9 @@ func TestPublicStoryReader(t *testing.T) {
 	if len(id) != 24 || id == f.items[1].ID {
 		t.Fatal("ambiguous story keys")
 	}
-	if !strings.Contains(get("/stories/"+id, 200), "Second paragraph.") {
-		t.Fatal("missing story")
+	detail := get("/stories/"+id, 200)
+	if !strings.Contains(detail, "Second paragraph.") || !strings.Contains(detail, f.items[1].ID) {
+		t.Fatal("missing story or related coverage")
 	}
 	if index := get("/headlines?index=1", 200); strings.Contains(index, "example.org/two") || !strings.Contains(index, id) {
 		t.Fatal(index)
@@ -239,8 +241,16 @@ func TestClearedHeadlines(t *testing.T) {
 	if read() != `{"headlines":[]}` {
 		t.Fatal("forbidden feed exposed")
 	}
-	feed.items = []headline{{Title: "expired", Published: time.Now().Add(-8 * 24 * time.Hour)}}
-	if read() != `{"headlines":[]}` {
-		t.Fatal("expired story served from cache")
+}
+
+func TestStaleHeadlinePermissions(t *testing.T) {
+	feed := &headlineFeed{endpoint: "http://unused", next: time.Now().Add(time.Second),
+		verified: time.Now().Add(-8 * 24 * time.Hour), items: []headline{{Title: "unverified", Published: time.Now()}}}
+	router := gin.New()
+	router.GET("/news", feed.serve)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest("GET", "/news", nil))
+	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "unverified") {
+		t.Fatal("continued to serve a snapshot without recent access verification")
 	}
 }
