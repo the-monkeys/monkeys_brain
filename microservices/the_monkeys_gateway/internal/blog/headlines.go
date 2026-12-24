@@ -34,10 +34,11 @@ type headline struct {
 }
 
 type headlineFeed struct {
-	endpoint string
-	mu       sync.Mutex
-	next     time.Time
-	items    []headline
+	endpoint   string
+	mu         sync.Mutex
+	next       time.Time
+	refreshing bool
+	items      []headline
 }
 
 const headlineLifetime = 7 * 24 * time.Hour
@@ -126,32 +127,53 @@ func (f *headlineFeed) serve(c *gin.Context) {
 }
 
 func (f *headlineFeed) latest() []headline {
-	// Coalesce concurrent requests. A transient outage keeps only the last
-	// cleared batch in memory. Empty results and lost access clear it.
+	const interval = 4 * time.Second
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.items == nil {
-		f.items = []headline{}
-	}
-	if f.endpoint == "" || time.Now().Before(f.next) {
+	now := time.Now()
+	if f.endpoint == "" || f.refreshing || now.Before(f.next) {
 		return f.items
 	}
-	f.next = time.Now().Add(4 * time.Second)
+	// An active reader can use the last public snapshot for one more interval.
+	// First reads and requests after inactivity still wait for revalidation.
+	warm := len(f.items) > 0 && now.Sub(f.next) < interval
+	f.next = now.Add(interval)
+	if !warm {
+		if items := f.fetch(); items != nil {
+			f.items = items
+		}
+		return f.items
+	}
+	f.refreshing = true
+	go func() {
+		items := f.fetch()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if items != nil {
+			f.items = items
+		}
+		f.refreshing = false
+	}()
+	return f.items
+}
+
+// nil means a transient error. A successful empty response or loss of
+// access replaces the immutable snapshot with an empty slice.
+func (f *headlineFeed) fetch() []headline {
 	client := http.Client{
 		Timeout:       2500 * time.Millisecond,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	res, err := client.Get(f.endpoint)
 	if err != nil {
-		return f.items
+		return nil
 	}
 	defer res.Body.Close()
 	if res.StatusCode >= 500 || res.StatusCode == http.StatusTooManyRequests {
-		return f.items
+		return nil
 	}
 	if res.StatusCode != http.StatusOK {
-		f.items = []headline{}
-		return f.items
+		return []headline{}
 	}
 	var page struct {
 		Headlines []headline `json:"headlines"`
@@ -160,10 +182,10 @@ func (f *headlineFeed) latest() []headline {
 	const limit = 8 << 20
 	body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil || len(body) > limit || json.Unmarshal(body, &page) != nil || page.Headlines == nil {
-		return f.items
+		return nil
 	}
 	seen := map[string]bool{}
-	f.items = make([]headline, 0, len(page.Headlines))
+	items := make([]headline, 0, len(page.Headlines))
 	for _, item := range page.Headlines {
 		u, err := url.Parse(item.URL)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
@@ -183,7 +205,7 @@ func (f *headlineFeed) latest() []headline {
 		if img, err := url.Parse(item.Image); err != nil || img.Scheme != "https" || img.Hostname() == "" || img.User != nil || strings.TrimSpace(item.Credit) == "" {
 			item.Image, item.Credit = "", ""
 		}
-		f.items = append(f.items, item)
+		items = append(items, item)
 	}
-	return f.items
+	return items
 }

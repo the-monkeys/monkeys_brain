@@ -6,11 +6,66 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 )
+
+func TestHeadlineFiltersDoNotWaitForRefresh(t *testing.T) {
+	var calls atomic.Int32
+	refresh := make(chan struct{})
+	release := make(chan struct{})
+	reader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(refresh)
+		}
+		<-release
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer reader.Close()
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	f := &headlineFeed{endpoint: reader.URL, next: time.Now().Add(-time.Second),
+		items: []headline{{Title: "Recent", Publisher: "Daily", Published: time.Now()}}}
+	router := gin.New()
+	router.GET("/news", f.serve)
+	filter := func() string {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "/news?limit=12&publisher=Daily", nil))
+		return w.Body.String()
+	}
+	results := make(chan string, 2)
+	go func() { results <- filter() }()
+	select {
+	case <-refresh:
+	case <-time.After(time.Second):
+		t.Fatal("reader did not refresh")
+	}
+	go func() { results <- filter() }()
+	for range 2 {
+		select {
+		case body := <-results:
+			if !strings.Contains(body, "Recent") {
+				t.Fatal("missing last public snapshot")
+			}
+		case <-time.After(500 * time.Millisecond):
+			t.Fatal("publisher filter waited for a full reader refresh")
+		}
+	}
+	unblock()
+	for deadline := time.Now().Add(time.Second); strings.Contains(filter(), "Recent"); {
+		if time.Now().After(deadline) {
+			t.Fatal("lost access did not purge the snapshot")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected a single shared refresh, got %d", calls.Load())
+	}
+}
 
 func TestHeadlineUpdatesBeyondFirstHundred(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
