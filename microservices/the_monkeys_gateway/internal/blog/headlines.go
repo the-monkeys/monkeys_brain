@@ -173,14 +173,20 @@ func (f *headlineFeed) latest() []headline {
 	if f.refreshing || now.Before(f.next) {
 		return f.items
 	}
-	// Allow one missed five-second browser poll plus scheduling jitter. Beyond
-	// twelve seconds without a refresh attempt, wait for revalidation.
+	// Allow one missed five-second browser poll plus scheduling jitter.
 	warm := len(f.items) > 0 && now.Sub(f.next) < 2*refreshInterval
-	f.next = now.Add(refreshInterval)
-	if !warm {
-		if items := f.fetch(); items != nil {
-			f.items, f.verified = items, time.Now()
+	// Space out expensive archive scans. Fast readers retain the four-second
+	// cadence. Both paths update the snapshot and schedule under the same lock.
+	finish := func(items []headline) {
+		completed := time.Now()
+		f.next = completed.Add(refreshInterval)
+		if items != nil {
+			f.items, f.verified = items, completed
+			f.next = completed.Add(min(15*time.Second, max(refreshInterval, 4*completed.Sub(now))))
 		}
+	}
+	if !warm {
+		finish(f.fetch())
 		return f.items
 	}
 	f.refreshing = true
@@ -188,9 +194,7 @@ func (f *headlineFeed) latest() []headline {
 		items := f.fetch()
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if items != nil {
-			f.items, f.verified = items, time.Now()
-		}
+		finish(items)
 		f.refreshing = false
 	}()
 	return f.items
@@ -200,7 +204,7 @@ func (f *headlineFeed) latest() []headline {
 // access replaces the immutable snapshot with an empty slice.
 func (f *headlineFeed) fetch() []headline {
 	client := http.Client{
-		Timeout:       2500 * time.Millisecond,
+		Timeout:       9 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	res, err := client.Get(f.endpoint)

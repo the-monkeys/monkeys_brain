@@ -121,6 +121,31 @@ func TestHeadlineUpdatesBeyondFirstHundred(t *testing.T) {
 	read("?q=updated", "", 0, 0)
 }
 
+func TestHeadlineArchiveScan(t *testing.T) {
+	var calls atomic.Int32
+	reader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		// The full local archive can take longer than the old 2.5-second deadline.
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(2600 * time.Millisecond):
+			fmt.Fprint(w, `{"headlines":[]}`)
+		}
+	}))
+	defer reader.Close()
+	f := &headlineFeed{endpoint: reader.URL}
+	router := gin.New()
+	router.GET("/news", f.serve)
+	for range 2 {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "/news", nil))
+		if w.Code != http.StatusOK || calls.Load() != 1 {
+			t.Fatal(w.Code, calls.Load())
+		}
+	}
+}
+
 func TestHeadlineColdOutageIsNotAWithdrawal(t *testing.T) {
 	reader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)

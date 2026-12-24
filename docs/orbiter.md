@@ -13,34 +13,37 @@ Apply migration 27 in the existing application database before activation. Use t
 | Blog only | `ORBITER_URL` | Orbiter origin without a path. Use HTTPS on a private network. Plain HTTP is limited to loopback on the same host or network namespace. |
 | Blog only | `ORBITER_API_KEY` | Private tenant key injected by the service secret manager. Keep it out of shared env files, public variables and browser code. |
 | Gateway only | `ORBITER_HEADLINES_URL` | Optional server-side URL for an explicitly cleared public feed. Leave unset for the original briefs-only experience. Use a trusted internal service or HTTPS. Never point this to the private content API. |
+| Gateway only | `ORBITER_SEO_START_AT` | Fixed RFC 3339 instant of the first public launch, including time zone. Preserve across restarts and upgrades. A missing or invalid value leaves all syndicated story pages readable with noindex. |
 
 ## Public news and on-site reading
 
-The Gateway reads a complete seven-day public snapshot on demand, shared across visitors for four seconds per process. `GET /api/v2/orbiter/headlines` returns `{"headlines":[]}` when disabled. The upstream reader supplies `headlines` in descending publication order with `source_url` as the stable tie breaker. Each row requires `headline`, `source_name`, a direct HTTPS `source_url` without credentials, query or fragment, and RFC 3339 `source_published_at`. Never point the Gateway at the private inbox.
+The Gateway reads a public archive on demand and shares one snapshot across visitors per process. `GET /api/v2/orbiter/headlines` returns `{"headlines":[]}` when disabled. The upstream reader supplies `headlines` in descending publication order with `source_url` as the stable tie breaker. Each row requires `headline`, `source_name`, a direct HTTPS `source_url` without credentials, query or fragment, and RFC 3339 `source_published_at`. Never point the Gateway at the private inbox.
 
-The local reader selects those fields plus `category`, `source_author`, `paragraphs`, `is_substantive`, `review_status`, `reviewed_at`, `image_url` and `image_credit` from Orbiter's `monkeys_reader.public_stories` view. The old `cleared_headlines` projection remains available. Orbiter checks the current revision automatically on every read. An enabled, approved public source, eligible article path and valid source timestamp are required. Restricted, rejected, withdrawn, blocked and summary-only items stay out. A matching reviewed title takes precedence. Source onboarding still requires approval. The external view and reader configuration must be present wherever this feature is enabled.
+The local reader selects those fields plus `category`, `source_author`, `paragraphs`, `is_substantive`, `review_status`, `reviewed_at`, `image_url`, `image_credit` and `first_seen_at` from Orbiter's `monkeys_reader.public_stories_v2` view. The old `cleared_headlines` projection remains available. Orbiter checks the current revision automatically on every read. An enabled, approved public source, eligible article path and valid source timestamp are required. Restricted, rejected, withdrawn, blocked and summary-only items stay out. A matching reviewed title takes precedence. Source onboarding still requires approval. The external view and reader configuration must be present wherever this feature is enabled.
 
 Pass `?limit=12` for the first twelve rows and optionally `q` to filter by publisher or title before limiting. The response includes the matching `total` for nonempty results and a `publishers` count by source before applying the optional exact `publisher` filter. An open visible page revalidates every five seconds using HTTP validators. Expanding requests 24 more entries and replaces the visible window as a unit so that new arrivals, edits and removals cannot produce overlapping pages. Incomplete or oversized upstream responses (over 8 MiB) never replace a valid snapshot.
 
-The first request and requests after at least twelve idle seconds wait for revalidation. Otherwise, when the four-second cache expires, a single background request refreshes the public results. This allows a browser to miss one five-second poll. A cold outage returns 503 with `Retry-After`.
+A cold request or a request more than eight seconds past the next refresh waits for revalidation. During active browsing a single background refresh serves everyone. Following a successful scan, the gateway waits four times the scan duration, bounded between four and fifteen seconds, before refreshing on demand. The local reader allows eight seconds for the database and the gateway allows nine for the reader. A cold outage returns 503 with `Retry-After`.
 
-The optional feed keeps the last successful batch in memory on temporary failures, with a seven-day limit from publication. An empty batch or loss of access clears previous results. An upstream outage can delay withdrawals until the next successful read.
+Eligible stories remain readable regardless of publication date. Empty results and loss of access clear the snapshot. A temporary outage can delay withdrawals. In that case the gateway can serve the last successful snapshot for up to seven days since **verification**. A longer outage returns 503 until access is verified again. This does not delete any records.
 
 ## Story contract
 
-The Gateway derives `story_id` from the first 12 bytes of SHA-256 of the exact source URL, encoded as lowercase hexadecimal. The list includes an introductory paragraph only for eligible original briefs. Use `category` for section filtering and `index=1` to list only indexable briefs. `GET /api/v2/orbiter/stories/{story_id}` returns `story` and up to four current `related` cards from the same section. It returns 404 for missing, withdrawn or expired items. It never fetches a submitted URL.
+The Gateway derives `story_id` from the first 12 bytes of SHA-256 of the exact source URL, encoded as lowercase hexadecimal. The list includes an introductory paragraph only for eligible original briefs. Use `category` for section filtering and `index=1` to list all substantive briefs, including archived ones. `GET /api/v2/orbiter/stories/{story_id}` returns `story` and up to four current `related` cards from the same section. It returns 404 for missing or withdrawn items. It never fetches a submitted URL.
 
 Deploy the public projection and compatible reader before the gateway, then the UI. The rehearsal uses an existing local adapter outside the versioned gateway. Its read-only public query is
 
 ```sql
 SELECT headline, source_name, source_url, source_published_at, category,
        source_author, paragraphs, is_substantive, review_status, reviewed_at,
-       image_url, image_credit
-FROM monkeys_reader.public_stories
+       image_url, image_credit, first_seen_at
+FROM monkeys_reader.public_stories_v2
 ORDER BY source_published_at DESC, source_url ASC
 ```
 
-An `editorial_brief` needs an explicit substantive flag, publication timestamp and at least two original paragraphs. Source bylines credit the original publisher's work. No original publisher bodies are republished. Other entries are marked **News wire**, stay on Monkeys and carry noindex. A publisher link is optional for the reader. Only substantive briefs receive NewsArticle markup and a sitemap entry. The current seven-day source window also limits story URL lifetime. A durable public archive would need an explicit retention and withdrawal policy on the Orbiter side. Existing Monkeys blog pages retain their URLs.
+Both `editorial_brief` and `automated_brief` need an explicit substantive flag, a valid timestamp and at least two nonempty original paragraphs. The reader supplies the publication or generation time in `reviewed_at`. For automatic briefs the gateway returns this as `generated_at` only, and the UI labels the brief as automated. The source byline and publication date credit the original reporting. Rejected or incomplete briefs remain headline-only.
+
+Only stories marked `seo_eligible: true` receive NewsArticle markup and a story sitemap entry. Both `source_published_at` and the earliest recorded `first_seen_at` for that source URL must be at or after the fixed launch instant. An old article imported later, a new revision, a newly written brief or missing history cannot qualify an older story. Keep capture history internal. An older reader without first-seen data still works for reading. Older stories and wire pages remain on Monkeys with `noindex, follow`. Existing Monkeys blog URLs and the newsroom hub have separate indexing rules.
 
 Use an Orbiter version supporting visible-only reads and the tenant visibility stream. A missing endpoint prevents sync. Check that Blog can reach the correct host from its own network namespace.
 
