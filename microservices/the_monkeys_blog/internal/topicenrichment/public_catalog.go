@@ -88,10 +88,11 @@ func (r *SQLRegistry) PublicCatalogIDs(ctx context.Context, request publiccatalo
 		if tenant == "" || editor == "" {
 			return ids, nil
 		}
+		// A missed poll cannot withdraw an editor's already-public Monkeys story.
 		query += ` AND u.account_id=$2 AND b.blog_id IN (
     SELECT s.blog_id FROM orbiter_source s JOIN orbiter_sync x USING(tenant)
     WHERE s.tenant=$3 AND s.available AND NOT s.summary_only AND s.blog_id IS NOT NULL
-    AND x.checked_at>now()-interval '5 minutes' AND x.reconciled_at IS NOT NULL)
+    AND x.checked_at IS NOT NULL AND x.reconciled_at IS NOT NULL)
     ORDER BY b.id DESC LIMIT 40`
 		args = append(args, editor, tenant)
 	} else if request.Partition != "" {
