@@ -14,7 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func TestOrbiterPublicFeedWithoutEditor(t *testing.T) {
+func TestOrbiterPublicRoutes(t *testing.T) {
 	reader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/headlines" {
 			t.Errorf("unexpected reader path %s", r.URL.Path)
@@ -29,11 +29,10 @@ func TestOrbiterPublicFeedWithoutEditor(t *testing.T) {
 	defer reader.Close()
 	t.Setenv("ORBITER_HEADLINES_URL", reader.URL+"/v1/headlines")
 	t.Setenv("ORBITER_SEO_START_AT", "2024-12-31T00:00:00Z")
-	t.Setenv("ORBITER_TENANT_ID", "")
-	t.Setenv("ORBITER_EDITOR_ACCOUNT_ID", "")
 	router := gin.New()
-	if registerOrbiterDesk(router, nil, nil, func(c *gin.Context) { c.Next() }) != nil {
-		t.Fatal("public feed enabled the editor")
+	registerOrbiterFeed(router, func(c *gin.Context) { c.Next() })
+	if len(router.Routes()) != 2 {
+		t.Fatal("expected only the public list and story routes")
 	}
 	get := func(path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -50,10 +49,10 @@ func TestOrbiterPublicFeedWithoutEditor(t *testing.T) {
 		t.Fatal("headline-only item promoted to a brief")
 	}
 	if story := get("stories/" + row.ID); story.Code != 200 || !strings.Contains(story.Body.String(), "New report") {
-		t.Fatal("public story not readable without an editor")
+		t.Fatal("public story unavailable")
 	}
 	if got := get("inbox").Code; got != 404 {
-		t.Fatalf("inbox registered without editor, got %d", got)
+		t.Fatalf("removed inbox route returned %d", got)
 	}
 }
 

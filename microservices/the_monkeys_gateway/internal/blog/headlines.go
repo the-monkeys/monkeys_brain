@@ -16,7 +16,13 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// This endpoint consumes a public projection only. Never substitute inbox records.
+// The Gateway reads only Orbiter's public feed. Both routes share one snapshot.
+func registerOrbiterFeed(router *gin.Engine, limit gin.HandlerFunc) {
+	feed := &headlineFeed{endpoint: os.Getenv("ORBITER_HEADLINES_URL")}
+	router.GET("/api/v2/orbiter/headlines", limit, feed.serve)
+	router.GET("/api/v2/orbiter/stories/:id", limit, feed.story)
+}
+
 type headline struct {
 	Title       string     `json:"headline"`
 	Publisher   string     `json:"source_name"`
@@ -70,7 +76,7 @@ func (h headline) validBrief() bool {
 }
 
 // Resolve only from the same public snapshot as the listing. User-provided
-// URLs, inbox rows and publisher pages are never requested by the reader.
+// URLs and publisher pages are never requested by the reader.
 func (f *headlineFeed) story(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	items := f.snapshot(c)

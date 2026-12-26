@@ -15,7 +15,6 @@ import (
 	"github.com/the-monkeys/the_monkeys/microservices/rabbitmq"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_blog/internal/consumer"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_blog/internal/database"
-	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_blog/internal/orbiter"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_blog/internal/scheduler"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_blog/internal/seo"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_blog/internal/services"
@@ -81,17 +80,6 @@ func main() {
 		blogService.SetTopicRegistry(registry)
 		defer registry.Close()
 	}
-	orbiterCtx, stopOrbiter := context.WithCancel(context.Background())
-	defer stopOrbiter()
-	if os.Getenv("ORBITER_TENANT_ID") != "" {
-		pool, err := config.OpenOrbiterDB(cfg)
-		if err != nil {
-			logg.Warn("Orbiter disabled: database unavailable")
-		} else {
-			defer pool.Close()
-			orbiter.Start(orbiterCtx, pool, logg)
-		}
-	}
 	stopTopicSemantics := func() {}
 	if cfg.TopicSemantics.Enabled {
 		if source, ok := osClient.(topicenrichment.Source); ok {
@@ -127,7 +115,6 @@ func main() {
 		<-sigChan
 		logg.Info("Received shutdown signal, stopping scheduler...")
 		stopTopicSemantics()
-		stopOrbiter()
 		blogScheduler.Stop()
 	}()
 

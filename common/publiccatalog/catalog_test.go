@@ -6,17 +6,11 @@ import (
 )
 
 func TestCatalogQueryRejectsAmbiguousAndUnboundedSelectors(t *testing.T) {
-	for _, raw := range []string{"", "orbiter=1&blog_id=foo", "orbiter=1&include_restricted=1", "orbiter=0", "limit=500", "partition=-1", "partition=01", "partition=18446744073709551616", "partitions=1&partition=0", "partitions=1&blog_id=a", "blog_id=a&include_restricted=1", "partition=0&offset=1", "partition=0&partition=1", "partitions=1&after_partition=", "blog_id=../private", "partition=0&include_restricted=0"} {
+	for _, raw := range []string{"", "limit=500", "partition=-1", "partition=01", "partition=18446744073709551616", "partitions=1&partition=0", "partitions=1&blog_id=a", "blog_id=a&include_restricted=1", "partition=0&offset=1", "partition=0&partition=1", "partitions=1&after_partition=", "blog_id=../private", "partition=0&include_restricted=0"} {
 		values, _ := url.ParseQuery(raw)
 		if _, err := ParseQuery(values); err == nil {
 			t.Errorf("accepted %q", raw)
 		}
-	}
-}
-
-func TestOrbiterCatalog(t *testing.T) {
-	if _, err := ParseQuery(url.Values{"orbiter": {"1"}}); err != nil {
-		t.Fatal(err)
 	}
 }
 

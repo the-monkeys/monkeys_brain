@@ -2,52 +2,15 @@ package topicenrichment
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/the-monkeys/the_monkeys/common/publiccatalog"
 	"github.com/the-monkeys/the_monkeys/config"
 )
-
-func TestOrbiterOutageKeepsOnlyApprovedPublicStories(t *testing.T) {
-	dsn := os.Getenv("ORBITER_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("set ORBITER_TEST_DATABASE_URL to a disposable database")
-	}
-	t.Setenv("ORBITER_TENANT_ID", "local")
-	t.Setenv("ORBITER_EDITOR_ACCOUNT_ID", "editor")
-	db, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`
-CREATE TEMP TABLE user_account AS SELECT 1 id, 'editor' account_id;
-CREATE TEMP TABLE groups(id int, visibility text);
-CREATE TEMP TABLE blog AS SELECT 1 id, 1 user_id, NULL::int group_id, 'Published' status,
-    name blog_id, CASE WHEN name='private' THEN 'private' ELSE 'public' END audience
-    FROM unnest(ARRAY['approved','withdrawn','private','summary','unlinked','other']) name;
-CREATE TEMP TABLE orbiter_sync AS SELECT tenant, now()-interval '1 day' checked_at,
-    now()-interval '1 day' reconciled_at FROM unnest(ARRAY['local','other']) tenant;
-CREATE TEMP TABLE orbiter_source AS SELECT CASE WHEN blog_id='other' THEN 'other' ELSE 'local' END tenant,
-    blog_id, blog_id<>'withdrawn' available, blog_id='summary' summary_only FROM blog WHERE blog_id<>'unlinked'`); err != nil {
-		t.Fatal(err)
-	}
-	registry, err := NewSQLRegistry(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ids, err := registry.PublicCatalogIDs(context.Background(), publiccatalog.Request{Orbiter: true})
-	if err != nil || len(ids) != 1 || ids[0] != "approved" {
-		t.Fatalf("expected only the previously approved story during an outage, got %v, err %v", ids, err)
-	}
-}
 
 func TestPublicCatalogPoolPreservesPrimaryTLSCompatibility(t *testing.T) {
 	for _, tc := range []struct {

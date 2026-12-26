@@ -19,7 +19,6 @@ const MaxResponseBytes = 64 << 20
 const QueryTimeout = 25 * time.Second
 
 type Request struct {
-	Orbiter           bool   `json:"orbiter,omitempty"`
 	Partitions        bool   `json:"partitions,omitempty"`
 	AfterPartition    string `json:"after_partition,omitempty"`
 	Partition         string `json:"partition,omitempty"`
@@ -58,9 +57,6 @@ func PartitionNumber(value string) (int64, error) {
 }
 func (r Request) Validate() error {
 	modes := 0
-	if r.Orbiter {
-		modes++
-	}
 	if r.Partitions {
 		modes++
 	}
@@ -95,11 +91,6 @@ func ParseQuery(values url.Values) (Request, error) {
 			return r, fmt.Errorf("invalid catalog query")
 		}
 		switch key {
-		case "orbiter":
-			if items[0] != "1" {
-				return r, fmt.Errorf("invalid Orbiter selector")
-			}
-			r.Orbiter = true
 		case "partitions":
 			if items[0] != "1" {
 				return r, fmt.Errorf("invalid partitions selector")

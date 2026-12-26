@@ -3,7 +3,11 @@ package topicenrichment
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,12 +27,24 @@ func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { r
 
 var ErrRuntimeUnavailable = errors.New("topic enrichment runtime unavailable")
 
+// PostgresDSN never logs credentials. TLS is required unless an operator chooses
+// another supported mode explicitly (disable is useful for the local fixture).
 func PostgresDSN(db config.Database, sslMode string) (string, error) {
-	dsn, err := config.PostgresDSN(db, sslMode, "monkeys-topic-semantics")
-	if err != nil {
+	if strings.TrimSpace(db.DBHost) == "" || db.DBPort < 1 || db.DBPort > 65535 || db.DBName == "" || db.DBUsername == "" {
 		return "", ErrInvalid
 	}
-	return dsn, nil
+	if sslMode == "" {
+		sslMode = "require"
+	}
+	switch sslMode {
+	case "disable", "require", "verify-ca", "verify-full":
+	default:
+		return "", ErrInvalid
+	}
+	endpoint := url.URL{Scheme: "postgres", Host: net.JoinHostPort(db.DBHost, strconv.Itoa(db.DBPort)), Path: "/" + db.DBName, User: url.UserPassword(db.DBUsername, db.DBPassword)}
+	query := url.Values{"sslmode": []string{sslMode}, "connect_timeout": []string{"5"}, "application_name": []string{"monkeys-topic-semantics"}}
+	endpoint.RawQuery = query.Encode()
+	return endpoint.String(), nil
 }
 
 // Start is strictly opt-in and does not migrate tables, create indexes, provision
