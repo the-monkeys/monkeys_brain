@@ -41,7 +41,7 @@ type headlineFeed struct {
 	endpoint   string
 	mu         sync.Mutex
 	next       time.Time
-	refreshing bool
+	refreshing chan struct{}
 	items      []headline
 	verified   time.Time
 }
@@ -165,39 +165,53 @@ func (f *headlineFeed) snapshot(c *gin.Context) []headline {
 
 func (f *headlineFeed) latest() []headline {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	now := time.Now()
 	if !f.verified.IsZero() && now.Sub(f.verified) >= maxUnverifiedAge {
 		f.items = nil
 	}
-	if f.refreshing || now.Before(f.next) {
-		return f.items
+	items := f.items
+	if now.Before(f.next) {
+		f.mu.Unlock()
+		return items
 	}
-	// Allow one missed five-second browser poll plus scheduling jitter.
-	warm := len(f.items) > 0 && now.Sub(f.next) < 2*refreshInterval
-	// Space out expensive archive scans. Fast readers retain the four-second
-	// cadence. Both paths update the snapshot and schedule under the same lock.
-	finish := func(items []headline) {
-		completed := time.Now()
-		f.next = completed.Add(refreshInterval)
-		if items != nil {
-			f.items, f.verified = items, completed
-			f.next = completed.Add(min(15*time.Second, max(refreshInterval, 4*completed.Sub(now))))
+	done := f.refreshing
+	if done == nil {
+		done = make(chan struct{})
+		f.refreshing = done
+		go f.refresh(now)
+	}
+	warm := now.Sub(f.next) < 2*refreshInterval
+	f.mu.Unlock()
+
+	// Only a first load needs the entire scan. After an idle spell give quick
+	// edits and withdrawals a chance to land before serving the last good read.
+	if items == nil {
+		<-done
+	} else if warm {
+		return items
+	} else {
+		select {
+		case <-done:
+		case <-time.After(250 * time.Millisecond):
 		}
 	}
-	if !warm {
-		finish(f.fetch())
-		return f.items
-	}
-	f.refreshing = true
-	go func() {
-		items := f.fetch()
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		finish(items)
-		f.refreshing = false
-	}()
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.items
+}
+
+func (f *headlineFeed) refresh(start time.Time) {
+	items := f.fetch()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	completed := time.Now()
+	f.next = completed.Add(refreshInterval)
+	if items != nil {
+		f.items, f.verified = items, completed
+		f.next = completed.Add(min(15*time.Second, max(refreshInterval, 4*completed.Sub(start))))
+	}
+	close(f.refreshing)
+	f.refreshing = nil
 }
 
 // nil means a transient error. A successful empty response or loss of

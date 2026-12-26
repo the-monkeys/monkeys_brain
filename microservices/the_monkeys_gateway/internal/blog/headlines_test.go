@@ -15,6 +15,14 @@ import (
 )
 
 func TestHeadlineFiltersDoNotWaitForRefresh(t *testing.T) {
+	for _, idle := range []time.Duration{10 * time.Second, 2 * time.Minute} {
+		t.Run(idle.String(), func(t *testing.T) {
+			testHeadlineRefresh(t, idle)
+		})
+	}
+}
+
+func testHeadlineRefresh(t *testing.T, idle time.Duration) {
 	var calls atomic.Int32
 	refresh := make(chan struct{})
 	release := make(chan struct{})
@@ -28,8 +36,9 @@ func TestHeadlineFiltersDoNotWaitForRefresh(t *testing.T) {
 	defer reader.Close()
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
-	// A browser missing one five-second poll returns ten seconds after the read.
-	f := &headlineFeed{endpoint: reader.URL, next: time.Now().Add(refreshInterval - 10*time.Second),
+	// Recheck after both a missed browser poll and an idle tab.
+	last := time.Now().Add(-idle)
+	f := &headlineFeed{endpoint: reader.URL, next: last.Add(refreshInterval), verified: last,
 		items: []headline{{Title: "Recent", Publisher: "Daily", Published: time.Now()}}}
 	router := gin.New()
 	router.GET("/news", f.serve)
