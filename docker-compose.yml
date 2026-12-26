@@ -678,7 +678,8 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 15s
+      # Allow Activity to wait for the Trending shards before starting the Gateway.
+      start_period: 5m
 
   the_monkeys_events:
     image: ghcr.io/the-monkeys/monkeys-event:latest

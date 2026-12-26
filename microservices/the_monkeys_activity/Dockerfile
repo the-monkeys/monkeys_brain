@@ -58,7 +58,7 @@ WORKDIR /app
 USER appuser
 
 # Health check using grpc_health_probe
-HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5m --retries=3 \
     CMD grpc_health_probe -addr=:50058 || exit 1
 
 # Expose the service port

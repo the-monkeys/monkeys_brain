@@ -22,6 +22,10 @@ func TestHomepageTrendingBypassesOrdinaryCacheAndPropagatesSearchFailure(t *test
 		if r.Method == http.MethodHead {
 			return // Existing indices; the real constructor performs no writes.
 		}
+		if r.URL.Query().Get("allow_partial_search_results") == "false" {
+			_, _ = w.Write([]byte(`{"timed_out":false,"_shards":{"successful":1,"failed":0},"aggregations":{"trending":{"buckets":[]}}}`))
+			return
+		}
 		searches.Add(1)
 		_, _ = w.Write([]byte(`{"timed_out":true,"_shards":{"failed":0},"aggregations":{"trending":{"buckets":[{"key":"partial","doc_count":7}]}}}`))
 	}))
