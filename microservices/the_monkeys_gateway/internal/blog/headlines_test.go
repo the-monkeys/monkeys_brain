@@ -14,6 +14,49 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func TestOrbiterPublicFeedWithoutEditor(t *testing.T) {
+	reader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/headlines" {
+			t.Errorf("unexpected reader path %s", r.URL.Path)
+		}
+		fmt.Fprint(w, `{"headlines":[{
+			"headline":"New report","source_name":"News","source_url":"https://example.org/report",
+			"source_published_at":"2025-01-01T00:00:00Z","category":"World","source_author":null,
+			"paragraphs":[],"is_substantive":false,"review_status":"headline_only","reviewed_at":null,
+			"image_url":null,"image_credit":null,"first_seen_at":null
+		}]}`)
+	}))
+	defer reader.Close()
+	t.Setenv("ORBITER_HEADLINES_URL", reader.URL+"/v1/headlines")
+	t.Setenv("ORBITER_SEO_START_AT", "2024-12-31T00:00:00Z")
+	t.Setenv("ORBITER_TENANT_ID", "")
+	t.Setenv("ORBITER_EDITOR_ACCOUNT_ID", "")
+	router := gin.New()
+	if registerOrbiterDesk(router, nil, nil, func(c *gin.Context) { c.Next() }) != nil {
+		t.Fatal("public feed enabled the editor")
+	}
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "/api/v2/orbiter/"+path, nil))
+		return w
+	}
+	w := get("headlines")
+	var page struct{ Headlines []headline }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &page) != nil || len(page.Headlines) != 1 {
+		t.Fatalf("missing public feed: %d %s", w.Code, w.Body)
+	}
+	row := page.Headlines[0]
+	if row.Indexable || row.Status != "headline_only" || row.Intro != "" {
+		t.Fatal("headline-only item promoted to a brief")
+	}
+	if story := get("stories/" + row.ID); story.Code != 200 || !strings.Contains(story.Body.String(), "New report") {
+		t.Fatal("public story not readable without an editor")
+	}
+	if got := get("inbox").Code; got != 404 {
+		t.Fatalf("inbox registered without editor, got %d", got)
+	}
+}
+
 func TestHeadlineFiltersDoNotWaitForRefresh(t *testing.T) {
 	for _, idle := range []time.Duration{10 * time.Second, 2 * time.Minute} {
 		t.Run(idle.String(), func(t *testing.T) {

@@ -1,10 +1,10 @@
 # Orbiter on Monkeys
 
-Orbiter is optional. Leaving the tenant unset disables the worker and inbox. The public selector returns an empty list. No publisher, extension, webhook or new container is needed.
+The public news feed and the editor inbox are independent. The Gateway can read cleared news without a tenant. Leaving the tenant unset disables the Blog sync worker, inbox and editorial selections. No publisher, extension or webhook is needed to serve headlines.
 
 ## Configuration
 
-Apply migration 27 in the existing application database before activation. Use the existing primary database configuration and the same PostgreSQL SSL mode as the public catalog.
+For the editor inbox, apply migration 27 in the existing application database before activation. Use the existing primary database configuration and the same PostgreSQL SSL mode as the public catalog.
 
 | Server process | Environment | Value |
 | --- | --- | --- |
@@ -14,6 +14,19 @@ Apply migration 27 in the existing application database before activation. Use t
 | Blog only | `ORBITER_API_KEY` | Private tenant key injected by the service secret manager. Keep it out of shared env files, public variables and browser code. |
 | Gateway only | `ORBITER_HEADLINES_URL` | Optional server-side URL for an explicitly cleared public feed. Leave unset for the original briefs-only experience. Use a trusted internal service or HTTPS. Never point this to the private content API. |
 | Gateway only | `ORBITER_SEO_START_AT` | Fixed RFC 3339 instant of the first public launch, including time zone. Preserve across restarts and upgrades. A missing or invalid value leaves all syndicated story pages readable with noindex. |
+
+## Public feed rollout
+
+For a new server, keep the editor variables unset. Use Orbiter's public-only reader with `READER_MODE=public-only`, `READER_COMPOSE_IP` bound to its private IPv4 address and `READER_DSN` injected for the dedicated `monkeys_orbiter_public_reader` login. The only application data it can read should be the approved `monkeys_reader.public_stories_v2` view. Do not copy the rehearsal roles, approvals or credentials.
+
+Point `ORBITER_HEADLINES_URL` at the internal reader's `/v1/headlines` path on port 18090 within the isolated network, or use a private HTTPS endpoint across hosts. Build the frontend with its usual public Monkeys `NEXT_PUBLIC_API_URL_V2`. The browser uses the same-origin Monkeys API. Keep all Orbiter settings server-side. Use the target's regular ingestion process. The isolated RSS collector is for local rehearsal only.
+
+1. Confirm that the Orbiter collector is working from a new capture. Compare first capture time with source publication time. A healthy reader can serve old data while collection is stopped. Use one owner per schedule. Leave the existing X publisher settings alone.
+2. On the private network give the Gateway access only to the reader's `GET /v1/headlines` endpoint. Keep the reader's database credentials on the Orbiter side. Never publish its ports to the host or put the reader address in browser configuration. If the editor is enabled, keep its authenticated listener separate. A request to `/v1/articles` on the headlines listener should return 404.
+3. Set the Gateway URL and the actual launch instant above. Do not reuse a rehearsal date. Check that a newly captured story appears once in `/api/v2/orbiter/headlines`, opens on Monkeys for members and guests, and shows the publisher and source timestamp. Guests must not be able to read `/api/v2/orbiter/inbox`.
+4. Check a headline without an accepted brief for `noindex` and absence from the sitemap. The initial headlines-only projection produces no indexable stories. When the target supplies an eligible brief, check its canonical URL, article markup and sitemap entry.
+
+To disable syndicated news, unset `ORBITER_HEADLINES_URL` and recreate the Gateway instances with the updated environment. Preserve the launch timestamp and verify the public feed is empty. This does not disable an existing editor or change tweet posting.
 
 ## Public news and on-site reading
 
