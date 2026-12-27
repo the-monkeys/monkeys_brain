@@ -1,0 +1,89 @@
+package database
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/elastic/go-elasticsearch/v8"
+	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_activity/pb"
+	"go.uber.org/zap"
+)
+
+func TestReadRetriesStayInOneMonthlyDocument(t *testing.T) {
+	t.Setenv("ACTIVITY_GEOIP_PIPELINE", "")
+	written := 0
+	req := &pb.TrackActivityRequest{ResourceId: "a", Action: "read_blog", ClientInfo: &pb.ClientInfo{UserAgent: "never-store", IpAddress: "172.8.1.42", VisitorId: "alias"}}
+	client, err := elasticsearch.NewClient(elasticsearch.Config{
+		Addresses: []string{"http://offline.invalid"}, DisableRetry: true, Transport: homepageActivityTransport(func(r *http.Request) (*http.Response, error) {
+			written++
+			if r.URL.Path != "/activity-events_2026-12/_doc/read_blog_"+req.SessionId || r.URL.Query().Get("op_type") != "create" || r.URL.Query().Has("refresh") {
+				t.Fatal(r.URL)
+			}
+			data, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc map[string]any
+			if err = json.Unmarshal(data, &doc); err != nil {
+				t.Fatal(err)
+			}
+			if doc["network_prefix"] != "172.8.1.0" || doc["action"] != "read_blog" || strings.Contains(string(data), "never-store") || strings.Contains(string(data), "172.8.1.42") {
+				t.Fatal("unexpected stored fields")
+			}
+			code := http.StatusCreated
+			if written > 1 {
+				code = http.StatusConflict
+			}
+			return &http.Response{StatusCode: code, Header: http.Header{"X-Elastic-Product": {"Elasticsearch"}}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+		})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := &ActivityDB{client: client, logger: zap.NewNop().Sugar()}
+	if id, err := db.SaveActivity(context.Background(), req); id != "" || err != nil || written != 0 {
+		t.Fatal("unverified read indexed")
+	}
+	req.SessionId = "r1-202612312330-" + strings.Repeat("a", 22)
+	for i := 0; i < 2; i++ {
+		if id, err := db.SaveActivity(context.Background(), req); id == "" || err != nil {
+			t.Fatalf("attempt %d: %s %v", i, id, err)
+		}
+	}
+	if written != 2 {
+		t.Fatal("missing retry")
+	}
+}
+
+func TestDurationUsesOneAtomicMaxUpdate(t *testing.T) {
+	req := &pb.TrackActivityRequest{ResourceId: "a", Action: "read_duration", SessionId: "r1-202612312330-" + strings.Repeat("b", 22), DurationMs: 3100}
+	client, err := elasticsearch.NewClient(elasticsearch.Config{
+		Addresses: []string{"http://offline.invalid"}, DisableRetry: true, Transport: homepageActivityTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path != "/activity-events_2026-12/_update/read_duration_"+req.SessionId || r.URL.Query().Get("retry_on_conflict") == "" {
+				t.Fatal(r.URL)
+			}
+			var v struct {
+				Script struct {
+					Source string
+					Params struct{ Duration int64 }
+				}
+				Upsert struct {
+					Duration int64 `json:"duration_ms"`
+				}
+			}
+			if err := json.NewDecoder(r.Body).Decode(&v); err != nil || v.Script.Params.Duration != 3100 || v.Upsert.Duration != 3100 || !strings.Contains(v.Script.Source, "noop") {
+				t.Fatal("expected a conditional duration update")
+			}
+			return &http.Response{StatusCode: 200, Header: http.Header{"X-Elastic-Product": {"Elasticsearch"}}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+		})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := &ActivityDB{client: client, logger: zap.NewNop().Sugar()}
+	if id, err := db.SaveActivity(context.Background(), req); id == "" || err != nil {
+		t.Fatal(id, err)
+	}
+}

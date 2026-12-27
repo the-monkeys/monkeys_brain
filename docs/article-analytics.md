@@ -1,0 +1,26 @@
+# Article analytics
+
+Apply the web and backend changes together. No migration, new service or required environment variable. Keep existing broker credentials and a consistent Gateway JWT signing secret across replicas.
+
+## Release and verification
+
+1. Release the web client first. On a legacy Gateway it has no receipt and sends no new event. The legacy Blog continues counting lookups until upgraded.
+2. Release Activity, Blog and Authz, then Gateway. Drain old Blog instances before enabling the new Gateway. Keep the rollout short. Old clients on the new backend can read normally but contribute no verified opens. Mark this change of definition on reports. A rollback to the old Blog revives the lookup bug.
+3. Compare the article stats read_count before and after several stats calls, server rendering, one visible article open and a reload in the same half-hour. Expect changes of 0, 0, 1 and 0 once Elasticsearch refreshes. Leave the page after 10 seconds to check valid_views. Check the Activity consumer, queue depth and both homepage sorts after restart.
+4. Retain historical indices. Do not subtract old Localhost or Columbus rows by guesswork. For production backup transfer use incremental Elasticsearch snapshots or a supported repository replica with a consistent copy. Never sync live node data directories between NUCs.
+
+## Interpretation
+
+A recent access-checked detail response issues a short-lived receipt. The page reports an open after 1.5 visible seconds. Duration is capped at 30 minutes and retains the largest cumulative visible interval reported for that article and reader within a fixed UTC half-hour. This handles retries and overlapping tabs conservatively. Separate visits in the same window can understate time. Delivery is best effort, including unload and network failures.
+
+User identifiers for unique-reader estimates rotate monthly. Signed-in activity still carries the existing account relationship. Estimates spanning months may count a reader more than once. Guest identity can be reset. These events are unsuitable as independent proof of a person or a prize claim. Keep giveaway eligibility and final claims in a separate transactional ledger if that feature proceeds.
+
+The regular activity index rotates monthly in UTC. Existing daily indices and new months are searchable through the same wildcard. Replays across UTC midnight target the original month. Historical analytics and Trending queries retain their current eligibility criteria. Check external index templates and retention jobs that assume daily index names before rollout.
+
+## Optional diagnostics
+
+The browser choice is off by default. A user can enable it at /cookies. Article diagnostics use reported device family and major OS and browser versions. Network prefixes are shortened to IPv4 /24 or IPv6 /48. Missing, internal and loopback addresses do not identify cities. Network hints are untrusted, especially if a proxy passes through caller-supplied forwarding headers.
+
+Leave ACTIVITY_GEOIP_PIPELINE unset unless a tested, local Elasticsearch ingest pipeline is available on all ingest nodes. Use a locally provisioned city database and a geoip processor on network_prefix. Map country_name to country and city_name to city, suppress missing fields and remove temporary lookup data. Verify a masked public address, missing city and missing database with the simulate API before setting the pipeline name. A nonexistent named pipeline rejects opted-in public writes. No IP lookup service is called. Historical city data remains visible.
+
+References include [shard sizing](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/size-shards), [snapshot and restore](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore) and the [GeoIP processor](https://www.elastic.co/docs/reference/enrich-processor/geoip-processor).

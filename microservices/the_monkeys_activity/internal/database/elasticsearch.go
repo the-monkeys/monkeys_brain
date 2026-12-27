@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"github.com/the-monkeys/the_monkeys/common/analytics"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -30,27 +31,8 @@ type ActivityDatabase interface {
 	GetAccountActivities(ctx context.Context, req *pb.GetAccountActivitiesRequest) ([]*pb.ActivityEvent, int64, error)
 	GetAdvancedAnalytics(ctx context.Context, req *pb.GetAdvancedAnalyticsRequest) (*pb.AdvancedAnalytics, error)
 	Health(ctx context.Context) error
-	StartIPResolver(ctx context.Context)
-	UpdateIPLocation(ctx context.Context, ip string, location *IPGeoLocation) error
 	UpdateTimeSeriesConfig(config TimeSeriesConfig)                   // Configure time-series behavior
 	GetIndexInfo(ctx context.Context) (map[string]interface{}, error) // Monitor index usage
-}
-
-type IPGeoLocation struct {
-	Status      string  `json:"status"`
-	Country     string  `json:"country"`
-	CountryCode string  `json:"countryCode"`
-	Region      string  `json:"region"`
-	RegionName  string  `json:"regionName"`
-	City        string  `json:"city"`
-	Zip         string  `json:"zip"`
-	Lat         float64 `json:"lat"`
-	Lon         float64 `json:"lon"`
-	Timezone    string  `json:"timezone"`
-	ISP         string  `json:"isp"`
-	Org         string  `json:"org"`
-	AS          string  `json:"as"`
-	Query       string  `json:"query"`
 }
 
 type BlogAnalytics struct {
@@ -531,11 +513,23 @@ func (db *ActivityDB) shouldUseTimeSeries(req *pb.TrackActivityRequest) bool {
 
 // saveToRegularIndex saves to the standard activity-events index
 func (db *ActivityDB) saveToRegularIndex(ctx context.Context, req *pb.TrackActivityRequest) (string, error) {
-	activityID := fmt.Sprintf("activity_%d_%s", time.Now().UnixNano(), req.GetUserId())
-	// Use deterministic ID for duration tracking to implement UPSERT (update existing instead of create)
-	if req.GetAction() == "read_duration" && req.GetSessionId() != "" && req.GetResourceId() != "" {
-		activityID = fmt.Sprintf("activity_duration_%s_%s", req.GetSessionId(), req.GetResourceId())
-		db.logger.Debugf("UPSERT: Using deterministic ID for duration tracking: %s", activityID)
+	now := time.Now().UTC()
+	indexMonth := now.Format("2006-01")
+	activityID := fmt.Sprintf("activity_%d_%s", now.UnixNano(), req.GetUserId())
+	reading := req.GetAction() == "read_blog" || req.GetAction() == "read_duration"
+	if reading {
+		session := req.GetSessionId()
+		// Only Gateway-issued sessions can enter the read aggregates. Retries
+		// must target the same document even across a UTC month boundary.
+		if len(session) != 38 || !strings.HasPrefix(session, "r1-") || session[15] != '-' || req.GetResourceId() == "" {
+			return "", nil
+		}
+		bucket, err := time.Parse("200601021504", session[3:15])
+		if err != nil {
+			return "", nil
+		}
+		indexMonth = bucket.Format("2006-01")
+		activityID = req.GetAction() + "_" + session
 	}
 
 	// Extract client information
@@ -543,7 +537,7 @@ func (db *ActivityDB) saveToRegularIndex(ctx context.Context, req *pb.TrackActiv
 
 	// Convert protobuf to document (full structure for regular index with comprehensive client info)
 	doc := map[string]interface{}{
-		"@timestamp":  time.Now().Format(time.RFC3339),
+		"@timestamp":  now.Format(time.RFC3339),
 		"id":          activityID,
 		"user_id":     req.GetUserId(),
 		"account_id":  req.GetAccountId(),
@@ -558,7 +552,21 @@ func (db *ActivityDB) saveToRegularIndex(ctx context.Context, req *pb.TrackActiv
 	}
 
 	// Add comprehensive client information
-	if clientInfo != nil {
+	if reading && clientInfo != nil {
+		doc["client_info"] = map[string]any{
+			"visitor_id": clientInfo.GetVisitorId(), "is_bot": clientInfo.GetIsBot(),
+			"device_type": clientInfo.GetDeviceType().String(), "os": clientInfo.GetOs(),
+			"os_version": clientInfo.GetOsVersion(), "browser": clientInfo.GetBrowser(),
+			"browser_version": clientInfo.GetBrowserVersion(),
+		}
+		doc["network_scope"] = clientInfo.GetConnection()
+		if scope, network := analytics.Network(clientInfo.GetIpAddress()); scope == "public" {
+			doc["network_prefix"] = network
+		}
+		doc["platform"] = clientInfo.GetPlatform().String()
+		doc["referrer"] = clientInfo.GetReferer()
+		delete(doc, "metadata")
+	} else if clientInfo != nil {
 		doc["client_info"] = map[string]interface{}{
 			// Network Information
 			"ip_address":        clientInfo.GetIpAddress(),
@@ -654,30 +662,48 @@ func (db *ActivityDB) saveToRegularIndex(ctx context.Context, req *pb.TrackActiv
 		doc["referrer"] = ""
 	}
 
-	docBytes, err := json.Marshal(doc)
+	// Preserve the historical wildcard and .keyword mappings. Rely on normal
+	// segment refresh rather than forcing a refresh for every activity.
+	index := ActivityEventIndex + "_" + indexMonth
+	duration := req.GetAction() == "read_duration"
+	if duration {
+		// A tab may hide and resume many times. All reports carry cumulative
+		// visible time, so an old retry must neither add to nor shorten the total.
+		doc = map[string]any{
+			"upsert": doc,
+			"script": map[string]any{
+				"source": "if (params.duration > ctx._source.duration_ms) { ctx._source.duration_ms = params.duration } else { ctx.op = 'noop' }",
+				"params": map[string]int64{"duration": req.GetDurationMs()},
+			},
+		}
+	}
+	data, err := json.Marshal(doc)
 	if err != nil {
-		return "", fmt.Errorf("failed to marshal document: %w", err)
+		return "", fmt.Errorf("failed to marshal activity: %w", err)
+	}
+	var write esapi.Request
+	if duration {
+		retries := 3
+		write = esapi.UpdateRequest{Index: index, DocumentID: activityID, Body: bytes.NewReader(data), RetryOnConflict: &retries}
+	} else {
+		create := esapi.IndexRequest{Index: index, DocumentID: activityID, Body: bytes.NewReader(data)}
+		if reading {
+			create.OpType = "create"
+			if doc["network_prefix"] != nil {
+				create.Pipeline = os.Getenv("ACTIVITY_GEOIP_PIPELINE")
+			}
+		}
+		write = create
 	}
 
-	// Index the document with immediate refresh for critical data
-	indexReq := esapi.IndexRequest{
-		// Index ex: activity_events_2025-12-22
-		Index: fmt.Sprintf(
-			"%s_%s",
-			ActivityEventIndex,
-			time.Now().Format(time.DateOnly),
-		),
-		DocumentID: activityID,
-		Body:       bytes.NewReader(docBytes),
-		Refresh:    "true", // Immediate refresh for critical data
-	}
-
-	res, err := indexReq.Do(ctx, db.client)
+	res, err := write.Do(ctx, db.client)
 	if err != nil {
 		return "", fmt.Errorf("failed to index document: %w", err)
 	}
 	defer res.Body.Close()
-
+	if reading && !duration && res.StatusCode == http.StatusConflict {
+		return activityID, nil
+	}
 	if res.IsError() {
 		return "", fmt.Errorf("indexing failed: %s", res.String())
 	}
@@ -1735,220 +1761,6 @@ func (db *ActivityDB) GetBlogAnalytics(ctx context.Context, blogID string, timeR
 	}
 
 	return analytics, nil
-}
-
-// StartIPResolver starts a background routine to resolve missing countries from IPs
-func (db *ActivityDB) StartIPResolver(ctx context.Context) {
-	ticker := time.NewTicker(2 * time.Minute)
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				db.resolveMissingCountries(ctx)
-			}
-		}
-	}()
-}
-
-func (db *ActivityDB) resolveMissingCountries(ctx context.Context) {
-	// Find documents with missing country but present IP
-	query := map[string]interface{}{
-		"query": map[string]interface{}{
-			"bool": map[string]interface{}{
-				"must": []map[string]interface{}{
-					{
-						"exists": map[string]interface{}{
-							"field": "client_ip",
-						},
-					},
-				},
-				"should": []map[string]interface{}{
-					{
-						"bool": map[string]interface{}{
-							"must_not": map[string]interface{}{
-								"exists": map[string]interface{}{
-									"field": "country",
-								},
-							},
-						},
-					},
-					{
-						"term": map[string]interface{}{
-							"country.keyword": "",
-						},
-					},
-				},
-				"minimum_should_match": 1,
-			},
-		},
-		"aggs": map[string]interface{}{
-			"ips": map[string]interface{}{
-				"terms": map[string]interface{}{
-					"field": "client_ip.keyword",
-					"size":  100, // Process 100 IPs at a time
-				},
-			},
-		},
-		"size": 0,
-	}
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(query); err != nil {
-		db.logger.Errorw("failed to encode ip resolution query", "error", err)
-		return
-	}
-
-	res, err := db.client.Search(
-		db.client.Search.WithContext(ctx),
-		db.client.Search.WithIndex("activity-events*"),
-		db.client.Search.WithBody(&buf),
-	)
-	if err != nil {
-		db.logger.Errorw("failed to search for missing countries", "error", err)
-		return
-	}
-	defer res.Body.Close()
-
-	if res.IsError() {
-		db.logger.Errorw("search for missing countries failed", "status", res.Status())
-		return
-	}
-
-	var result map[string]interface{}
-	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
-		return
-	}
-
-	aggregations, ok := result["aggregations"].(map[string]interface{})
-	if !ok {
-		return
-	}
-
-	ipsAgg, ok := aggregations["ips"].(map[string]interface{})
-	if !ok {
-		return
-	}
-
-	buckets, ok := ipsAgg["buckets"].([]interface{})
-	if !ok {
-		return
-	}
-
-	db.logger.Debugw("Found IPs to resolve", "count", len(buckets))
-
-	for _, b := range buckets {
-		bucket := b.(map[string]interface{})
-		ip := bucket["key"].(string)
-		db.logger.Debugw("Processing IP", "ip", ip)
-
-		// Resolve IP using external API
-		location, err := db.resolveIP(ip)
-		if err != nil {
-			db.logger.Errorw("failed to resolve ip", "ip", ip, "error", err)
-			continue
-		}
-
-		if location != nil && location.Status == "success" {
-			if err := db.UpdateIPLocation(ctx, ip, location); err != nil {
-				db.logger.Errorw("failed to update location for ip", "ip", ip, "error", err)
-			}
-		}
-
-		// Rate limiting for free API tier (45 req/min)
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
-func (db *ActivityDB) resolveIP(ip string) (*IPGeoLocation, error) {
-	// Handle local IPs
-	if strings.HasPrefix(ip, "10.") || strings.HasPrefix(ip, "192.168.") || strings.HasPrefix(ip, "172.") || ip == "127.0.0.1" || ip == "::1" {
-		return &IPGeoLocation{
-			Status:     "success",
-			Country:    "Local Network",
-			City:       "Localhost",
-			RegionName: "Local",
-			Timezone:   "UTC",
-			ISP:        "Local",
-		}, nil
-	}
-
-	resp, err := http.Get(fmt.Sprintf("http://ip-api.com/json/%s", ip))
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch IP geolocation: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read response body: %w", err)
-	}
-
-	var location IPGeoLocation
-	if err := json.Unmarshal(body, &location); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal geolocation response: %w", err)
-	}
-
-	return &location, nil
-}
-
-// UpdateIPLocation updates all documents with the given IP to have the specified location data
-func (db *ActivityDB) UpdateIPLocation(ctx context.Context, ip string, location *IPGeoLocation) error {
-	db.logger.Debugw("Updating IP location", "ip", ip, "location", location)
-	query := map[string]interface{}{
-		"script": map[string]interface{}{
-			"source": `
-				ctx._source.country = params.country;
-				ctx._source.city = params.city;
-				ctx._source.region = params.region;
-				ctx._source.timezone = params.timezone;
-				ctx._source.isp = params.isp;
-				if (ctx._source.client_info != null) {
-					ctx._source.client_info.country = params.country;
-					ctx._source.client_info.city = params.city;
-					ctx._source.client_info.timezone = params.timezone;
-				}
-			`,
-			"lang": "painless",
-			"params": map[string]interface{}{
-				"country":  location.Country,
-				"city":     location.City,
-				"region":   location.RegionName,
-				"timezone": location.Timezone,
-				"isp":      location.ISP,
-			},
-		},
-		"query": map[string]interface{}{
-			"term": map[string]interface{}{
-				"client_ip.keyword": ip,
-			},
-		},
-	}
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(query); err != nil {
-		return fmt.Errorf("failed to encode update query: %w", err)
-	}
-
-	res, err := db.client.UpdateByQuery(
-		[]string{"activity-events*"},
-		db.client.UpdateByQuery.WithContext(ctx),
-		db.client.UpdateByQuery.WithBody(&buf),
-		db.client.UpdateByQuery.WithConflicts("proceed"),
-	)
-	if err != nil {
-		return fmt.Errorf("failed to execute update by query: %w", err)
-	}
-	defer res.Body.Close()
-
-	if res.IsError() {
-		return fmt.Errorf("update by query failed: %s", res.String())
-	}
-
-	db.logger.Debugw("Updated IP location", "ip", ip, "country", location.Country, "city", location.City)
-
-	return nil
 }
 
 type trendingResponse struct {

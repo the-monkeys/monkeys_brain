@@ -80,13 +80,10 @@ func ConsumeActivityMessages(mgr *rabbitmq.ConnManager, cfg *config.Config, log 
 		log.Infow("activity consumer started successfully, waiting for messages")
 
 		for msg := range msgs {
-			log.Debugw("received activity tracking message", "body", string(msg.Body))
-
 			var activityReq pb.TrackActivityRequest
 			if err := json.Unmarshal(msg.Body, &activityReq); err != nil {
 				log.Errorw("failed to unmarshal activity tracking message",
-					"error", err,
-					"message_body", string(msg.Body))
+					"error", err)
 				msg.Nack(false, false)
 				continue
 			}
@@ -95,12 +92,6 @@ func ConsumeActivityMessages(mgr *rabbitmq.ConnManager, cfg *config.Config, log 
 				"user_id", activityReq.UserId,
 				"action", activityReq.Action,
 				"category", activityReq.Category.String())
-
-			if activityReq.ClientInfo == nil {
-				activityReq.ClientInfo = &pb.ClientInfo{IpAddress: "127.0.0.1"}
-			} else if activityReq.ClientInfo.IpAddress == "" {
-				activityReq.ClientInfo.IpAddress = "127.0.0.1"
-			}
 
 			if err := storeActivity(db, &activityReq, log); err != nil {
 				log.Errorw("failed to store activity in database",
