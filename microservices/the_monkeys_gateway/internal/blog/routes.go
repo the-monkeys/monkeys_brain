@@ -142,6 +142,8 @@ func RegisterBlogRouter(router *gin.Engine, cfg *config.Config, authClient *auth
 		log:         log,
 	}
 
+	registerOrbiterFeed(router, rateLimiter)
+
 	// -------------------------------------------------- V1 API in use --------------------------------------------------
 	routes := router.Group("/api/v1/blog")
 

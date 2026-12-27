@@ -18,6 +18,7 @@ import (
 
 const (
 	homepageBatch            = 100
+	homepageSmallBatch       = 32
 	homepageMaxCandidates    = 100000
 	homepageMaxIDs           = 10000
 	homepageMaxPageBytes     = 32 << 20
@@ -66,8 +67,14 @@ func (es *elasticsearchStorage) GetHomepageBlogs(ctx context.Context, limit, off
 		// without depending on a keyword subfield or a mapping migration.
 		must = append(must, map[string]interface{}{"ids": map[string]interface{}{"values": blogIDs}})
 	}
+	// Latest can stop at the first eligible page plus one. Trending must rank
+	// the full candidate set, so keep its larger scroll pages.
+	batch := homepageBatch
+	if len(blogIDs) == 0 && offset+limit < homepageSmallBatch {
+		batch = homepageSmallBatch
+	}
 	query := map[string]interface{}{
-		"size": homepageBatch, "track_total_hits": true,
+		"size": batch, "track_total_hits": true,
 		// Full _source includes stored EditorJS and legacy title/body/cover/topic
 		// fields, plus all visibility fields. Never assess projected metadata.
 		"query": map[string]interface{}{"bool": map[string]interface{}{
@@ -102,7 +109,7 @@ func (es *elasticsearchStorage) GetHomepageBlogs(ctx context.Context, limit, off
 		if id, _ := response["_scroll_id"].(string); id == "" {
 			return nil, false, fmt.Errorf("homepage scroll is missing its context")
 		}
-		if len(hits) != min(homepageBatch, total-scanned) {
+		if len(hits) != min(batch, total-scanned) {
 			return nil, false, fmt.Errorf("homepage scroll returned an incomplete batch")
 		}
 		for _, raw := range hits {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -143,16 +144,20 @@ func NewActivityDB(cfg *config.Config, logger *zap.SugaredLogger) (*ActivityDB, 
 		},
 	}
 
-	// Initialize indices
-	if err := db.initializeIndices(); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	if err := db.initializeIndices(ctx, 3*time.Second); err != nil {
 		return nil, fmt.Errorf("failed to initialize indices: %w", err)
 	}
 
 	return db, nil
 }
 
-// initializeIndices creates the necessary Elasticsearch indices with proper mappings
-func (db *ActivityDB) initializeIndices() error {
+var errRecovering = errors.New("Elasticsearch is not ready")
+
+// Docker can restart the service before Elasticsearch starts accepting connections.
+// Retry just the unfinished step, including after an ambiguous index creation.
+func (db *ActivityDB) initializeIndices(ctx context.Context, interval time.Duration) error {
 	indices := []string{
 		ActivityEventIndex,
 		SecurityEventIndex,
@@ -170,32 +175,88 @@ func (db *ActivityDB) initializeIndices() error {
 		ReadingBehaviorIndex,
 	}
 
-	for _, index := range indices {
-		if err := db.createIndexIfNotExists(index); err != nil {
-			return fmt.Errorf("failed to create index %s: %w", index, err)
+	wait := func(name string, check func(context.Context) error) error {
+		for attempt := 0; ; attempt++ {
+			reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			err := check(reqCtx)
+			cancel()
+			if !errors.Is(err, errRecovering) {
+				return err
+			}
+			if attempt == 0 {
+				db.logger.Warnw("waiting for Elasticsearch", "step", name, "reason", err)
+			}
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("waiting for %s: %w", name, ctx.Err())
+			case <-time.After(interval):
+			}
 		}
 	}
+	for _, index := range indices {
+		if err := wait(index, func(ctx context.Context) error {
+			return db.createIndexIfNotExists(ctx, index)
+		}); err != nil {
+			return fmt.Errorf("initialize %s: %w", index, err)
+		}
+	}
+	return wait("trending search", db.checkTrendingIndex)
+}
 
+func (db *ActivityDB) startupRequest(ctx context.Context, req esapi.Request) (*esapi.Response, error) {
+	res, err := req.Do(ctx, db.client)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errRecovering, err)
+	}
+	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500 {
+		res.Body.Close()
+		return nil, fmt.Errorf("%w: HTTP %d", errRecovering, res.StatusCode)
+	}
+	return res, nil
+}
+
+// Warm the same first ranking request as the homepage. Index existence and
+// match-all searches can succeed before the aggregation is usable.
+func (db *ActivityDB) checkTrendingIndex(ctx context.Context) error {
+	body, err := json.Marshal(trendingQuery(&pb.GetTrendingBlogsRequest{TimeRange: "1d", Limit: 100}))
+	if err != nil {
+		return err
+	}
+	partial := false
+	res, err := db.startupRequest(ctx, esapi.SearchRequest{
+		Index: []string{ActivityEventIndex + "*"}, Body: bytes.NewReader(body), AllowPartialSearchResults: &partial,
+	})
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("trending search returned HTTP %d", res.StatusCode)
+	}
+	var probe trendingResponse
+	if json.NewDecoder(res.Body).Decode(&probe) != nil || probe.Aggregations.Trending.Buckets == nil ||
+		validateHomepageTrendingSearch(probe.TimedOut, probe.Shards) != nil {
+		return errRecovering
+	}
 	return nil
 }
 
-// createIndexIfNotExists creates an index if it doesn't exist
-func (db *ActivityDB) createIndexIfNotExists(indexName string) error {
+func (db *ActivityDB) createIndexIfNotExists(ctx context.Context, indexName string) error {
 	// Check if index exists
 	req := esapi.IndicesExistsRequest{
 		Index: []string{indexName},
 	}
 
-	res, err := req.Do(context.Background(), db.client)
+	res, err := db.startupRequest(ctx, req)
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
-
-	// If index exists (200), return
-	if res.StatusCode == 200 {
-		db.logger.Debugw("Index already exists", "index", indexName)
+	res.Body.Close()
+	if res.StatusCode == http.StatusOK {
 		return nil
+	}
+	if res.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("index check returned HTTP %d", res.StatusCode)
 	}
 
 	// Create index with time-series optimized mapping
@@ -206,14 +267,18 @@ func (db *ActivityDB) createIndexIfNotExists(indexName string) error {
 		Body:  strings.NewReader(mapping),
 	}
 
-	createRes, err := createReq.Do(context.Background(), db.client)
+	createRes, err := db.startupRequest(ctx, createReq)
 	if err != nil {
 		return err
 	}
 	defer createRes.Body.Close()
 
-	if createRes.IsError() {
-		return fmt.Errorf("failed to create index %s: %s", indexName, createRes.String())
+	if createRes.StatusCode != http.StatusOK {
+		var failure struct{ Error struct{ Type string } }
+		if json.NewDecoder(createRes.Body).Decode(&failure) == nil && failure.Error.Type == "resource_already_exists_exception" {
+			return errRecovering // Another instance created it. Confirm via HEAD.
+		}
+		return fmt.Errorf("index creation returned HTTP %d (%s)", createRes.StatusCode, failure.Error.Type)
 	}
 
 	db.logger.Infow("Created Elasticsearch index", "index", indexName)
@@ -1886,9 +1951,23 @@ func (db *ActivityDB) UpdateIPLocation(ctx context.Context, ip string, location 
 	return nil
 }
 
-// GetTrendingBlogs calculates trending blogs based on views and likes
-func (db *ActivityDB) GetTrendingBlogs(ctx context.Context, req *pb.GetTrendingBlogsRequest) ([]*pb.TrendingBlog, error) {
-	homepagePolicy := homepageTrendingRequested(ctx)
+type trendingResponse struct {
+	TimedOut     json.RawMessage `json:"timed_out"`
+	Shards       json.RawMessage `json:"_shards"`
+	Aggregations struct {
+		Trending struct {
+			Buckets []struct {
+				Key      string `json:"key"`
+				DocCount int64  `json:"doc_count"`
+				Likes    struct {
+					DocCount int64 `json:"doc_count"`
+				} `json:"likes"`
+			} `json:"buckets"`
+		} `json:"trending"`
+	} `json:"aggregations"`
+}
+
+func trendingQuery(req *pb.GetTrendingBlogsRequest) map[string]interface{} {
 	timeRange := req.GetTimeRange()
 	if timeRange == "" {
 		timeRange = "24h"
@@ -1930,7 +2009,13 @@ func (db *ActivityDB) GetTrendingBlogs(ctx context.Context, req *pb.GetTrendingB
 		query["query"].(map[string]interface{})["bool"].(map[string]interface{})["must"] = must
 	}
 
-	res, err := db.performSearch(ctx, ActivityEventIndex+"*", query)
+	return query
+}
+
+// GetTrendingBlogs calculates trending blogs based on views and likes
+func (db *ActivityDB) GetTrendingBlogs(ctx context.Context, req *pb.GetTrendingBlogsRequest) ([]*pb.TrendingBlog, error) {
+	homepagePolicy := homepageTrendingRequested(ctx)
+	res, err := db.performSearch(ctx, ActivityEventIndex+"*", trendingQuery(req))
 	if err != nil {
 		return nil, err
 	}
@@ -1938,22 +2023,7 @@ func (db *ActivityDB) GetTrendingBlogs(ctx context.Context, req *pb.GetTrendingB
 		defer res.Body.Close()
 	}
 
-	var searchRes struct {
-		TimedOut     json.RawMessage `json:"timed_out"`
-		Shards       json.RawMessage `json:"_shards"`
-		Aggregations struct {
-			Trending struct {
-				Buckets []struct {
-					Key      string `json:"key"`
-					DocCount int64  `json:"doc_count"`
-					Likes    struct {
-						DocCount int64 `json:"doc_count"`
-					} `json:"likes"`
-				} `json:"buckets"`
-			} `json:"trending"`
-		} `json:"aggregations"`
-	}
-
+	var searchRes trendingResponse
 	if err := json.NewDecoder(res.Body).Decode(&searchRes); err != nil {
 		return nil, err
 	}
