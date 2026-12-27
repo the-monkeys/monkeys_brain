@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -52,312 +51,29 @@ func (as *AuthzSvc) generateSessionID() string {
 	return fmt.Sprintf("session_%d_%s", time.Now().UnixNano(), utils.GenerateGUID()[:8])
 }
 
-// ComprehensiveClientInfo represents all client information extracted from requests
-type ComprehensiveClientInfo struct {
-	// Basic client information
-	IPAddress string
-	Client    string
-	SessionID string
-	UserAgent string
-	Referrer  string
-	Platform  pb.Platform
-	Origin    string
-
-	// Enhanced Browser fingerprinting
-	AcceptLanguage   string
-	AcceptEncoding   string
-	DNT              string
-	Timezone         string
-	ScreenResolution string
-	ColorDepth       string
-	DeviceMemory     string
-	Languages        []string
-
-	// Location & Geographic hints
-	Country        string
-	TimezoneOffset string
-
-	// Marketing & UTM tracking
-	UTMSource   string
-	UTMMedium   string
-	UTMCampaign string
-	UTMContent  string
-	UTMTerm     string
-
-	// Behavioral indicators
-	IsBot        bool
-	TrustScore   float64
-	RequestCount int32
-
-	// Technical environment
-	IsSecureContext   bool
-	ConnectionType    string
-	BrowserEngine     string
-	JavaScriptEnabled bool
-	Connection        string
-	Os                string
-	DeviceType        string
-	Accept            string
-	XForwardedHost    string
-	XForwardedFor     string
-	XForwardedProto   string
-	XRealIp           string
-	Browser           string
-	VisitorID         string
-
-	// Timestamps
-	FirstSeen   string
-	LastSeen    string
-	CollectedAt string
-}
-
-// Helper method to extract comprehensive client info from any request type
-func (as *AuthzSvc) extractClientInfo(req interface{}) *ComprehensiveClientInfo {
-	var clientInfo *pb.ClientInfo
-	// Extract ClientInfo from different request types
-	switch r := req.(type) {
-	case *pb.RegisterUserRequest:
-		clientInfo = r.GetClientInfo()
-	case *pb.LoginUserRequest:
-		clientInfo = r.GetClientInfo()
-	case *pb.ForgotPasswordReq:
-		clientInfo = r.GetClientInfo()
-	case *pb.ResetPasswordReq:
-		clientInfo = r.GetClientInfo()
-	case *pb.UpdatePasswordReq:
-		clientInfo = r.GetClientInfo()
-	case *pb.EmailVerificationReq:
-		clientInfo = r.GetClientInfo()
-	case *pb.VerifyEmailReq:
-		clientInfo = r.GetClientInfo()
-	case *pb.UpdateUsernameReq:
-		clientInfo = r.GetClientInfo()
-	case *pb.UpdatePasswordWithPasswordReq:
-		clientInfo = r.GetClientInfo()
-	case *pb.UpdateEmailIdReq:
-		clientInfo = r.GetClientInfo()
-	default:
-		// Fallback for unknown request types
-		return &ComprehensiveClientInfo{
-			SessionID: as.generateSessionID(),
-			Platform:  pb.Platform_PLATFORM_UNSPECIFIED,
+// Keep account security fields on the original RPC message. Analytics receives
+// a separate projection and does not mutate the request.
+func (as *AuthzSvc) extractClientInfo(req any) *pb.ClientInfo {
+	if r, ok := req.(interface{ GetClientInfo() *pb.ClientInfo }); ok {
+		if v := r.GetClientInfo(); v != nil {
+			return v
 		}
 	}
-
-	// Handle nil ClientInfo
-	if clientInfo == nil {
-		return &ComprehensiveClientInfo{
-			SessionID: as.generateSessionID(),
-			Platform:  pb.Platform_PLATFORM_UNSPECIFIED,
-		}
-	}
-
-	// Generate session ID if not provided
-	sessionID := clientInfo.GetSessionId()
-	if sessionID == "" {
-		sessionID = as.generateSessionID()
-	}
-
-	// Convert to comprehensive structure
-	return &ComprehensiveClientInfo{
-		// Basic client information
-		IPAddress:       clientInfo.GetIpAddress(),
-		Client:          clientInfo.GetClient(),
-		SessionID:       sessionID,
-		UserAgent:       clientInfo.GetUserAgent(),
-		Referrer:        clientInfo.GetReferrer(),
-		Platform:        clientInfo.GetPlatform(),
-		Browser:         clientInfo.GetBrowser(),
-		DeviceType:      clientInfo.GetDeviceType(),
-		Connection:      clientInfo.GetConnection(),
-		Origin:          clientInfo.GetOrigin(),
-		XRealIp:         clientInfo.GetRealIp(),
-		XForwardedFor:   clientInfo.GetForwardedFor(),
-		XForwardedProto: clientInfo.GetForwardedProto(),
-		XForwardedHost:  clientInfo.GetForwardedHost(),
-		Accept:          clientInfo.GetAccept(),
-		Os:              clientInfo.GetOs(),
-		VisitorID:       clientInfo.GetVisitorId(),
-
-		// Enhanced Browser fingerprinting
-		AcceptLanguage:   clientInfo.GetAcceptLanguage(),
-		AcceptEncoding:   clientInfo.GetAcceptEncoding(),
-		DNT:              clientInfo.GetDnt(),
-		Timezone:         clientInfo.GetTimezone(),
-		ScreenResolution: clientInfo.GetScreenResolution(),
-		ColorDepth:       clientInfo.GetColorDepth(),
-		DeviceMemory:     clientInfo.GetDeviceMemory(),
-		Languages:        clientInfo.GetLanguages(),
-
-		// Location & Geographic hints
-		Country:        clientInfo.GetCountry(),
-		TimezoneOffset: clientInfo.GetTimezoneOffset(),
-
-		// Marketing & UTM tracking
-		UTMSource:   clientInfo.GetUtmSource(),
-		UTMMedium:   clientInfo.GetUtmMedium(),
-		UTMCampaign: clientInfo.GetUtmCampaign(),
-		UTMContent:  clientInfo.GetUtmContent(),
-		UTMTerm:     clientInfo.GetUtmTerm(),
-
-		// Behavioral indicators
-		IsBot:        clientInfo.GetIsBot(),
-		TrustScore:   clientInfo.GetTrustScore(),
-		RequestCount: clientInfo.GetRequestCount(),
-
-		// Technical environment
-		IsSecureContext:   clientInfo.GetIsSecureContext(),
-		ConnectionType:    clientInfo.GetConnectionType(),
-		BrowserEngine:     clientInfo.GetBrowserEngine(),
-		JavaScriptEnabled: clientInfo.GetJavascriptEnabled(),
-
-		// Timestamps
-		FirstSeen:   clientInfo.GetFirstSeen(),
-		LastSeen:    clientInfo.GetLastSeen(),
-		CollectedAt: clientInfo.GetCollectedAt(),
-	}
+	return &pb.ClientInfo{}
 }
 
-// Helper method to detect platform from user agent or request platform
-func (as *AuthzSvc) detectPlatform(userAgent string, reqPlatform pb.Platform) activitypb.Platform {
-	// If platform is provided in request, convert it
-	switch reqPlatform {
-	case pb.Platform_PLATFORM_WEB:
-		return activitypb.Platform_PLATFORM_WEB
-	case pb.Platform_PLATFORM_MOBILE:
-		return activitypb.Platform_PLATFORM_MOBILE
-	case pb.Platform_PLATFORM_TABLET:
-		return activitypb.Platform_PLATFORM_TABLET
-	case pb.Platform_PLATFORM_API:
-		return activitypb.Platform_PLATFORM_API
-	case pb.Platform_PLATFORM_DESKTOP:
-		return activitypb.Platform_PLATFORM_DESKTOP
-	default:
-		// Detect from user agent if platform not specified
-		if userAgent != "" {
-			userAgent = strings.ToLower(userAgent)
-			if strings.Contains(userAgent, "mobile") || strings.Contains(userAgent, "android") || strings.Contains(userAgent, "iphone") {
-				return activitypb.Platform_PLATFORM_MOBILE
-			}
-			if strings.Contains(userAgent, "tablet") || strings.Contains(userAgent, "ipad") {
-				return activitypb.Platform_PLATFORM_TABLET
-			}
-		}
-		return activitypb.Platform_PLATFORM_WEB
+func (as *AuthzSvc) trackAuthActivity(user *models.TheMonkeysUser, action string, req any) {
+	client := as.extractClientInfo(req)
+	const category = activitypb.ActivityCategory_CATEGORY_AUTHENTICATION
+	info := activity.Client(client, client.Platform.String(), category)
+	if info.XSessionId == "" {
+		info.XSessionId = as.generateSessionID()
 	}
-}
-
-// Helper method to convert device type string to activitypb.DeviceType enum
-func (as *AuthzSvc) convertDeviceType(deviceType string) activitypb.DeviceType {
-	// Convert string device type to enum
-	switch strings.ToLower(strings.TrimSpace(deviceType)) {
-	case "desktop":
-		return activitypb.DeviceType_DEVICE_TYPE_DESKTOP
-	case "mobile":
-		return activitypb.DeviceType_DEVICE_TYPE_MOBILE
-	case "tablet":
-		return activitypb.DeviceType_DEVICE_TYPE_TABLET
-	case "bot":
-		return activitypb.DeviceType_DEVICE_TYPE_BOT
-	case "unknown":
-		return activitypb.DeviceType_DEVICE_TYPE_UNKNOWN
-	default:
-		return activitypb.DeviceType_DEVICE_TYPE_UNSPECIFIED
-	}
-}
-
-// Helper method to track auth activities with comprehensive client information
-func (as *AuthzSvc) trackAuthActivity(user *models.TheMonkeysUser, action string, req interface{}) {
-	// Extract comprehensive client information
-	clientInfo := as.extractClientInfo(req)
-
-	color_depth, err := strconv.ParseInt(clientInfo.ColorDepth, 10, 16)
-	if err != nil {
-		color_depth = -1
-	}
-
-	resolution := strings.Split(clientInfo.ScreenResolution, "x")
-	var screen_width, screen_height int64
-	if len(resolution) == 2 {
-		screen_width, _ = strconv.ParseInt(resolution[0], 10, 16)
-		screen_height, _ = strconv.ParseInt(resolution[1], 10, 16)
-	}
-	timezone_offset, _ := strconv.ParseInt(clientInfo.TimezoneOffset, 10, 16)
-
-	// Create comprehensive ClientInfo for activity tracking
-	activityClientInfo := &activitypb.ClientInfo{
-		IpAddress:         clientInfo.IPAddress,
-		UserAgent:         clientInfo.UserAgent,
-		AcceptLanguage:    clientInfo.AcceptLanguage,
-		AcceptEncoding:    clientInfo.AcceptEncoding,
-		Dnt:               clientInfo.DNT,
-		Referer:           clientInfo.Referrer,
-		Platform:          as.detectPlatform(clientInfo.UserAgent, clientInfo.Platform),
-		Country:           clientInfo.Country,
-		IsBot:             clientInfo.IsBot,
-		TrustScore:        clientInfo.TrustScore,
-		BrowserEngine:     clientInfo.BrowserEngine,
-		UtmSource:         clientInfo.UTMSource,
-		UtmMedium:         clientInfo.UTMMedium,
-		UtmCampaign:       clientInfo.UTMCampaign,
-		UtmTerm:           clientInfo.UTMTerm,
-		UtmContent:        clientInfo.UTMContent,
-		Timezone:          clientInfo.Timezone,
-		Languages:         clientInfo.Languages,
-		ColorDepth:        int32(color_depth),
-		ScreenWidth:       int32(screen_width),
-		ScreenHeight:      int32(screen_height),
-		CfIpcountry:       clientInfo.Country,
-		TimezoneOffset:    int32(timezone_offset),
-		JavascriptEnabled: clientInfo.JavaScriptEnabled,
-		RequestCount:      clientInfo.RequestCount,
-		DeviceType:        as.convertDeviceType(clientInfo.DeviceType),
-		Browser:           clientInfo.Browser,
-		Os:                clientInfo.Os,
-		Accept:            clientInfo.Accept,
-		VisitorId:         clientInfo.VisitorID,
-		// XClientId:  clientInfo.Client, // TODO: Extract if available
-		XSessionId: clientInfo.SessionID,
-		// Additional fields that can be populated from comprehensive client info
-		Connection:      clientInfo.ConnectionType,
-		Origin:          clientInfo.Origin, // Use Referrer as Origin since it's available in ClientInfo
-		XForwardedFor:   clientInfo.XForwardedFor,
-		XForwardedHost:  clientInfo.XForwardedHost,
-		XForwardedProto: clientInfo.XForwardedProto,
-		XRealIp:         clientInfo.XRealIp,
-	}
-
-	// Create enhanced activity tracking request with comprehensive client data
-	activityReq := &activitypb.TrackActivityRequest{
-		UserId:     user.AccountId,
-		AccountId:  user.AccountId,
-		SessionId:  clientInfo.SessionID,
-		Category:   activitypb.ActivityCategory_CATEGORY_AUTHENTICATION,
-		Action:     action,
-		Resource:   "user",
-		ResourceId: user.AccountId,
-		ClientInfo: activityClientInfo,
-		Success:    true,
-		DurationMs: 0, // TODO: Add timing if needed
-	}
-
-	// Log comprehensive client tracking information for debugging
-	as.logger.Debugf("Tracking %s activity for user %s - IP: %s, Platform: %s, UserAgent: %s, Country: %s, UTM Source: %s, Trust Score: %f, Browser: %s",
-		action, user.AccountId, clientInfo.IPAddress, clientInfo.Platform,
-		clientInfo.UserAgent, clientInfo.Country, clientInfo.UTMSource,
-		clientInfo.TrustScore, clientInfo.BrowserEngine)
-
-	// Send activity tracking message
-	activity.Send(as.qConn, as.config.RabbitMQ.Exchange, as.logger, activityReq)
-
-	// TODO: Send additional comprehensive tracking data to enhanced activity service
-	// This could include UTM parameters, browser fingerprinting, behavioral indicators, etc.
-	// For now, we're logging the comprehensive data for debugging purposes
-	as.logger.Debugf("Comprehensive client data - UTM: [%s/%s/%s], Browser: [%s, %s], Behavioral: [Bot: %t, Trust: %f], Technical: [Secure: %t, Connection: %s]",
-		clientInfo.UTMSource, clientInfo.UTMMedium, clientInfo.UTMCampaign,
-		clientInfo.BrowserEngine, clientInfo.AcceptLanguage,
-		clientInfo.IsBot, clientInfo.TrustScore,
-		clientInfo.IsSecureContext, clientInfo.ConnectionType)
+	activity.Send(as.qConn, as.config.RabbitMQ.Exchange, as.logger, &activitypb.TrackActivityRequest{
+		UserId: user.AccountId, AccountId: user.AccountId, SessionId: info.XSessionId,
+		Category: category, Action: action, Resource: "user", ResourceId: user.AccountId,
+		ClientInfo: info, Success: true,
+	})
 }
 
 func (as *AuthzSvc) RegisterUser(ctx context.Context, req *pb.RegisterUserRequest) (*pb.RegisterUserResponse, error) {
@@ -638,7 +354,7 @@ func (as *AuthzSvc) Login(ctx context.Context, req *pb.LoginUserRequest) (*pb.Lo
 	}
 
 	// Set client information from comprehensive ClientInfo
-	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IPAddress, clientInfo.Client)
+	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IpAddress, clientInfo.Client)
 
 	// Track authentication activity
 	as.trackAuthActivity(user, "login", req)
@@ -648,7 +364,7 @@ func (as *AuthzSvc) Login(ctx context.Context, req *pb.LoginUserRequest) (*pb.Lo
 		Username:    user.Username,
 		AccountId:   user.AccountId,
 		Action:      constants.LOGIN_DETECTED,
-		IpAddress:   clientInfo.IPAddress,
+		IpAddress:   clientInfo.IpAddress,
 		Client:      clientInfo.Client,
 		LoginMethod: constants.AuthTheMonkeys,
 	})
@@ -759,7 +475,7 @@ func (as *AuthzSvc) ForgotPassword(ctx context.Context, req *pb.ForgotPasswordRe
 	}()
 
 	// Set client information from comprehensive ClientInfo
-	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IPAddress, clientInfo.Client)
+	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IpAddress, clientInfo.Client)
 
 	// Track authentication activity
 	as.trackAuthActivity(user, "forgot_password", req)
@@ -830,7 +546,7 @@ func (as *AuthzSvc) ResetPassword(ctx context.Context, req *pb.ResetPasswordReq)
 	}
 
 	// Set client information from comprehensive ClientInfo
-	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IPAddress, clientInfo.Client)
+	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IpAddress, clientInfo.Client)
 
 	// Track authentication activity
 	as.trackAuthActivity(user, "reset_password", req)
@@ -895,7 +611,7 @@ func (as *AuthzSvc) UpdatePassword(ctx context.Context, req *pb.UpdatePasswordRe
 	as.logger.Debugf("updated password for: %+v", req.Email)
 
 	// Set client information from comprehensive ClientInfo
-	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IPAddress, clientInfo.Client)
+	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IpAddress, clientInfo.Client)
 
 	// Track authentication activity
 	as.trackAuthActivity(user, "update_password", req)
@@ -966,7 +682,7 @@ func (as *AuthzSvc) RequestForEmailVerification(ctx context.Context, req *pb.Ema
 	}()
 
 	// Set client information from comprehensive ClientInfo
-	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IPAddress, clientInfo.Client)
+	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IpAddress, clientInfo.Client)
 
 	// Track authentication activity
 	as.trackAuthActivity(user, "request_email_verification", req)
@@ -1017,7 +733,7 @@ func (as *AuthzSvc) VerifyEmail(ctx context.Context, req *pb.VerifyEmailReq) (*p
 
 	// Extract comprehensive client information and set client data
 	clientInfo := as.extractClientInfo(req)
-	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IPAddress, clientInfo.Client)
+	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IpAddress, clientInfo.Client)
 
 	// Track authentication activity
 	as.trackAuthActivity(user, "verify_email", req)
@@ -1137,7 +853,7 @@ func (as *AuthzSvc) UpdateUsername(ctx context.Context, req *pb.UpdateUsernameRe
 
 	// Extract comprehensive client information and set client data
 	clientInfo := as.extractClientInfo(req)
-	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IPAddress, clientInfo.Client)
+	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IpAddress, clientInfo.Client)
 
 	// Track authentication activity
 	as.trackAuthActivity(user, "update_username", req)
@@ -1193,7 +909,7 @@ func (as *AuthzSvc) UpdatePasswordWithPassword(ctx context.Context, req *pb.Upda
 
 	// Extract comprehensive client information and set client data
 	clientInfo := as.extractClientInfo(req)
-	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IPAddress, clientInfo.Client)
+	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IpAddress, clientInfo.Client)
 
 	// Track authentication activity
 	as.trackAuthActivity(user, "update_password_with_password", req)
@@ -1270,7 +986,7 @@ func (as *AuthzSvc) UpdateEmailId(ctx context.Context, req *pb.UpdateEmailIdReq)
 
 	// Extract comprehensive client information and set client data
 	clientInfo := as.extractClientInfo(req)
-	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IPAddress, clientInfo.Client)
+	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IpAddress, clientInfo.Client)
 
 	// Track authentication activity
 	as.trackAuthActivity(user, "update_email", req)
@@ -1344,7 +1060,7 @@ func (as *AuthzSvc) GoogleLogin(ctx context.Context, req *pb.RegisterUserRequest
 				Username:    existingUser.Username,
 				AccountId:   existingUser.AccountId,
 				Action:      constants.LOGIN_DETECTED,
-				IpAddress:   gClientInfo.IPAddress,
+				IpAddress:   gClientInfo.IpAddress,
 				Client:      gClientInfo.Client,
 				LoginMethod: constants.AuthGoogleOauth2,
 			})
@@ -1396,7 +1112,7 @@ func (as *AuthzSvc) GoogleLogin(ctx context.Context, req *pb.RegisterUserRequest
 
 	// Extract comprehensive client information and set client data
 	clientInfo := as.extractClientInfo(req)
-	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IPAddress, clientInfo.Client)
+	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IpAddress, clientInfo.Client)
 
 	as.logger.Debugf("registering the user with email %v", req.Email)
 	userId, err := as.dbConn.RegisterUser(user)

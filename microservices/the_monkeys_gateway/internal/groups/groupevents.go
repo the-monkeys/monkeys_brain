@@ -43,24 +43,6 @@ type GroupEventBody struct {
 	RequiresHostReview bool      `json:"requires_host_review"`
 }
 
-// eventClientInfo projects the request fingerprint onto the events service's
-// ClientInfo type, distinct from the groups service's own message.
-func eventClientInfo(ctx *gin.Context) *eventpb.ClientInfo {
-	info := utils.GetClientInfo(ctx)
-	return &eventpb.ClientInfo{
-		IpAddress:  info.IPAddress,
-		Client:     info.ClientType,
-		SessionId:  info.SessionID,
-		UserAgent:  info.UserAgent,
-		Referrer:   info.Referrer,
-		Platform:   info.Platform,
-		Timezone:   info.Timezone,
-		DeviceType: info.DeviceType,
-		Os:         info.Os,
-		Browser:    info.Browser,
-	}
-}
-
 func toTimestamp(t time.Time) *timestamppb.Timestamp {
 	if t.IsZero() {
 		return nil
@@ -91,7 +73,7 @@ func (gec *GroupEventClient) CreateGroupEvent(ctx *gin.Context) {
 		Tags:               body.Tags,
 		GroupSlug:          ctx.Param("slug"),
 		Visibility:         body.Visibility,
-		ClientInfo:         eventClientInfo(ctx),
+		ClientInfo:         utils.GetClientInfo(ctx).Event(),
 		RequiresHostReview: body.RequiresHostReview,
 	})
 	if err != nil {

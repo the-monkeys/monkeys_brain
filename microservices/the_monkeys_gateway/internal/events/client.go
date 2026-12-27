@@ -41,22 +41,8 @@ func NewEventServiceClient(cfg *config.Config, lg *zap.SugaredLogger) pb.EventSe
 	return pb.NewEventServiceClient(conn)
 }
 
-// clientInfo projects the gateway's request fingerprint onto the subset the
-// events service records.
 func clientInfo(ctx *gin.Context) *pb.ClientInfo {
-	info := utils.GetClientInfo(ctx)
-	return &pb.ClientInfo{
-		IpAddress:  info.IPAddress,
-		Client:     info.ClientType,
-		SessionId:  info.SessionID,
-		UserAgent:  info.UserAgent,
-		Referrer:   info.Referrer,
-		Platform:   info.Platform,
-		Timezone:   info.Timezone,
-		DeviceType: info.DeviceType,
-		Os:         info.Os,
-		Browser:    info.Browser,
-	}
+	return utils.GetClientInfo(ctx).Event()
 }
 
 // grpcToHTTP maps gRPC status codes onto their HTTP equivalents so clients

@@ -19,54 +19,6 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// Helper function to create pb.ClientInfo from utils.ClientInfo
-func createClientInfo(clientInfo utils.ClientInfo) *pb.ClientInfo {
-	return &pb.ClientInfo{
-		IpAddress:         clientInfo.IPAddress,
-		UserAgent:         clientInfo.UserAgent,
-		Referrer:          clientInfo.Referrer,
-		Client:            clientInfo.ClientType,
-		SessionId:         clientInfo.SessionID,
-		VisitorId:         clientInfo.VisitorID,
-		Platform:          pb.Platform(pb.Platform_value[clientInfo.Platform]),
-		Origin:            clientInfo.Origin,
-		RealIp:            clientInfo.RealIP,
-		DeviceType:        clientInfo.DeviceType,
-		Os:                clientInfo.Os,
-		Accept:            clientInfo.Accept,
-		Connection:        clientInfo.Connection,
-		ForwardedFor:      clientInfo.ForwardedFor,
-		ForwardedHost:     clientInfo.ForwardedHost,
-		ForwardedProto:    clientInfo.ForwardedProto,
-		AcceptLanguage:    clientInfo.AcceptLanguage,
-		AcceptEncoding:    clientInfo.AcceptEncoding,
-		Dnt:               clientInfo.DNT,
-		Timezone:          clientInfo.Timezone,
-		ScreenResolution:  clientInfo.ScreenResolution,
-		ColorDepth:        clientInfo.ColorDepth,
-		DeviceMemory:      clientInfo.DeviceMemory,
-		Languages:         clientInfo.Languages,
-		Country:           clientInfo.Country,
-		TimezoneOffset:    clientInfo.TimezoneOffset,
-		UtmSource:         clientInfo.UTMSource,
-		UtmMedium:         clientInfo.UTMMedium,
-		UtmCampaign:       clientInfo.UTMCampaign,
-		UtmContent:        clientInfo.UTMContent,
-		UtmTerm:           clientInfo.UTMTerm,
-		IsBot:             clientInfo.IsBot,
-		TrustScore:        clientInfo.TrustScore,
-		RequestCount:      int32(clientInfo.RequestCount),
-		IsSecureContext:   clientInfo.IsSecureContext,
-		ConnectionType:    clientInfo.ConnectionType,
-		BrowserEngine:     clientInfo.BrowserEngine,
-		JavascriptEnabled: clientInfo.JavaScriptEnabled,
-		FirstSeen:         clientInfo.FirstSeen,
-		LastSeen:          clientInfo.LastSeen,
-		CollectedAt:       clientInfo.CollectedAt,
-		Browser:           clientInfo.Browser,
-	}
-}
-
 func (asc *BlogServiceClient) GetFeedPostsMeta(ctx *gin.Context) {
 	// Get Limits and Offset
 	limit := ctx.DefaultQuery("limit", "500")
@@ -106,7 +58,7 @@ func (asc *BlogServiceClient) GetFeedPostsMeta(ctx *gin.Context) {
 		UserAgent:  clientInfo.UserAgent,
 		Referrer:   clientInfo.Referrer,
 		Platform:   utils.GetBlogPlatform(ctx),
-		ClientInfo: createClientInfo(clientInfo),
+		ClientInfo: clientInfo.Blog(),
 	})
 
 	if err != nil {
@@ -243,7 +195,7 @@ func (asc *BlogServiceClient) GetsMetaFeed(ctx *gin.Context) {
 		UserAgent:  clientInfo.UserAgent,
 		Referrer:   clientInfo.Referrer,
 		Platform:   utils.GetBlogPlatform(ctx),
-		ClientInfo: createClientInfo(clientInfo),
+		ClientInfo: clientInfo.Blog(),
 	})
 
 	if err != nil {
@@ -427,7 +379,7 @@ func (asc *BlogServiceClient) getNewsByCategory(ctx *gin.Context, tags []string)
 		UserAgent:  clientInfo.UserAgent,
 		Referrer:   clientInfo.Referrer,
 		Platform:   utils.GetBlogPlatform(ctx),
-		ClientInfo: createClientInfo(clientInfo),
+		ClientInfo: clientInfo.Blog(),
 	})
 
 	if err != nil {
@@ -582,7 +534,7 @@ func (asc *BlogServiceClient) MetaUsersPublished(ctx *gin.Context) {
 		UserAgent:        clientInfo.UserAgent,
 		Referrer:         clientInfo.Referrer,
 		Platform:         utils.GetBlogPlatform(ctx),
-		ClientInfo:       createClientInfo(clientInfo),
+		ClientInfo:       clientInfo.Blog(),
 	})
 
 	if err != nil {
@@ -737,7 +689,7 @@ func (asc *BlogServiceClient) MetaMyDraftBlogs(ctx *gin.Context) {
 		UserAgent:   clientInfo.UserAgent,
 		Referrer:    clientInfo.Referrer,
 		Platform:    utils.GetBlogPlatform(ctx),
-		ClientInfo:  createClientInfo(clientInfo),
+		ClientInfo:  clientInfo.Blog(),
 	})
 
 	if err != nil {
@@ -893,7 +845,7 @@ func (asc *BlogServiceClient) MetaMyScheduleBlogs(ctx *gin.Context) {
 		UserAgent:   clientInfo.UserAgent,
 		Referrer:    clientInfo.Referrer,
 		Platform:    utils.GetBlogPlatform(ctx),
-		ClientInfo:  createClientInfo(clientInfo),
+		ClientInfo:  clientInfo.Blog(),
 	})
 
 	if err != nil {
@@ -1043,7 +995,7 @@ func (asc *BlogServiceClient) MetaMyBookmarks(ctx *gin.Context) {
 		UserAgent:   clientInfo.UserAgent,
 		Referrer:    clientInfo.Referrer,
 		Platform:    utils.GetBlogPlatform(ctx),
-		ClientInfo:  createClientInfo(clientInfo),
+		ClientInfo:  clientInfo.Blog(),
 	})
 
 	if err != nil {

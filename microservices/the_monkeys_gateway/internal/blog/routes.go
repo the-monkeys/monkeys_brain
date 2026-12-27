@@ -51,73 +51,6 @@ type BlogServiceClient struct {
 	log         *zap.SugaredLogger
 }
 
-// createClientInfo creates a comprehensive ClientInfo protobuf message from gin context
-func (bsc *BlogServiceClient) createClientInfo(ctx *gin.Context) *pb.ClientInfo {
-	// Get comprehensive client information using enhanced utility function
-	clientInfo := utils.GetClientInfo(ctx)
-
-	// Get platform enum for protobuf
-	platform := utils.GetBlogPlatform(ctx)
-
-	return &pb.ClientInfo{
-		// Basic client information
-		IpAddress: clientInfo.IPAddress,
-		Client:    clientInfo.ClientType,
-		SessionId: clientInfo.SessionID,
-		VisitorId: clientInfo.VisitorID,
-		UserAgent: clientInfo.UserAgent,
-		Referrer:  clientInfo.Referrer,
-		Platform:  platform,
-		Browser:   clientInfo.Browser,
-		Dnt:       clientInfo.DNT,
-
-		// Enhanced Browser fingerprinting
-		AcceptLanguage:   clientInfo.AcceptLanguage,
-		AcceptEncoding:   clientInfo.AcceptEncoding,
-		Timezone:         clientInfo.Timezone,
-		ScreenResolution: clientInfo.ScreenResolution,
-		ColorDepth:       clientInfo.ColorDepth,
-		DeviceMemory:     clientInfo.DeviceMemory,
-		Languages:        clientInfo.Languages,
-
-		// Location & Geographic hints
-		Country:        clientInfo.Country,
-		TimezoneOffset: clientInfo.TimezoneOffset,
-
-		// Marketing & UTM tracking
-		UtmSource:   clientInfo.UTMSource,
-		UtmMedium:   clientInfo.UTMMedium,
-		UtmCampaign: clientInfo.UTMCampaign,
-		UtmContent:  clientInfo.UTMContent,
-		UtmTerm:     clientInfo.UTMTerm,
-
-		// Behavioral indicators
-		IsBot:        clientInfo.IsBot,
-		TrustScore:   clientInfo.TrustScore,
-		RequestCount: int32(clientInfo.RequestCount),
-
-		// Technical environment
-		IsSecureContext:   clientInfo.IsSecureContext,
-		ConnectionType:    clientInfo.ConnectionType,
-		BrowserEngine:     clientInfo.BrowserEngine,
-		JavascriptEnabled: clientInfo.JavaScriptEnabled,
-
-		// Timestamps
-		FirstSeen:      clientInfo.FirstSeen,
-		LastSeen:       clientInfo.LastSeen,
-		CollectedAt:    clientInfo.CollectedAt,
-		Origin:         clientInfo.Origin,
-		RealIp:         clientInfo.RealIP,
-		DeviceType:     clientInfo.DeviceType,
-		Os:             clientInfo.Os,
-		Accept:         clientInfo.Accept,
-		Connection:     clientInfo.Connection,
-		ForwardedFor:   clientInfo.ForwardedFor,
-		ForwardedHost:  clientInfo.ForwardedHost,
-		ForwardedProto: clientInfo.ForwardedProto,
-	}
-}
-
 func NewBlogServiceClient(cfg *config.Config, log *zap.SugaredLogger) pb.BlogServiceClient {
 	blogService := fmt.Sprintf("%s:%d", cfg.Microservices.TheMonkeysBlog, cfg.Microservices.BlogPort)
 	cc, err := grpc.NewClient(blogService, grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -290,7 +223,7 @@ func (asc *BlogServiceClient) AllDrafts(ctx *gin.Context) {
 	}
 	res, err := asc.Client.GetDraftBlogsByAccId(context.Background(), &pb.BlogByIdReq{
 		OwnerAccountId: accId,
-		ClientInfo:     asc.createClientInfo(ctx),
+		ClientInfo:     utils.GetClientInfo(ctx).Blog(),
 		// Email:          "",
 		// Username:       "",
 	})
@@ -406,7 +339,7 @@ func (asc *BlogServiceClient) AllPublishesByAccountId(ctx *gin.Context) {
 
 	res, err := asc.Client.GetPublishedBlogsByAccID(context.Background(), &pb.BlogByIdReq{
 		OwnerAccountId: accId,
-		ClientInfo:     asc.createClientInfo(ctx),
+		ClientInfo:     utils.GetClientInfo(ctx).Blog(),
 	})
 
 	if err != nil {
@@ -449,7 +382,7 @@ func (asc *BlogServiceClient) GetDraftBlogByAccId(ctx *gin.Context) {
 	blog, err := asc.Client.GetDraftBlogById(ctx, &pb.BlogByIdReq{
 		BlogId:         blogID,
 		OwnerAccountId: accID,
-		ClientInfo:     asc.createClientInfo(ctx),
+		ClientInfo:     utils.GetClientInfo(ctx).Blog(),
 	})
 	if err != nil {
 		if status, ok := status.FromError(err); ok {
@@ -508,7 +441,7 @@ func (asc *BlogServiceClient) PublishBlogById(ctx *gin.Context) {
 		Slug:       publishBody.Slug,
 		GroupSlug:  groupSlug,
 		Audience:   aud,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Blog(),
 	})
 
 	if err != nil {
@@ -571,7 +504,7 @@ func (asc *BlogServiceClient) ScheduleBlog(ctx *gin.Context) {
 				Slug:       scheduleBody.Slug,
 				GroupSlug:  groupSlug,
 				Audience:   aud,
-				ClientInfo: asc.createClientInfo(ctx),
+				ClientInfo: utils.GetClientInfo(ctx).Blog(),
 			},
 			ScheduleTime: timestamppb.New(scheduleBody.ScheduleTime),
 			Timezone:     scheduleBody.Timezone,
@@ -607,7 +540,7 @@ func (asc *BlogServiceClient) ArchiveBlogById(ctx *gin.Context) {
 	id := ctx.Param("blog_id")
 	resp, err := asc.Client.ArchiveBlogById(context.Background(), &pb.ArchiveBlogReq{
 		BlogId:     id,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Blog(),
 	})
 
 	if err != nil {
@@ -642,7 +575,7 @@ func (asc *BlogServiceClient) DeleteBlogById(ctx *gin.Context) {
 	res, err := asc.Client.DeleteABlogByBlogId(context.Background(), &pb.DeleteBlogReq{
 		BlogId:         blogId,
 		OwnerAccountId: accId,
-		ClientInfo:     asc.createClientInfo(ctx),
+		ClientInfo:     utils.GetClientInfo(ctx).Blog(),
 	})
 	if err != nil {
 		if status, ok := status.FromError(err); ok {
@@ -724,7 +657,7 @@ func (asc *BlogServiceClient) GetDraftBlogByBlogId(ctx *gin.Context) {
 
 	resp, err := asc.Client.GetDraftBlogByBlogId(context.Background(), &pb.BlogByIdReq{
 		BlogId:     blogId,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Blog(),
 	})
 	if err != nil {
 		if status, ok := status.FromError(err); ok {
@@ -756,7 +689,7 @@ func (asc *BlogServiceClient) GetColDraftBlogByBlogId(ctx *gin.Context) {
 
 	resp, err := asc.Client.GetDraftBlogByBlogId(context.Background(), &pb.BlogByIdReq{
 		BlogId:     blogId,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Blog(),
 	})
 	if err != nil {
 		if status, ok := status.FromError(err); ok {
@@ -1172,7 +1105,7 @@ func (asc *BlogServiceClient) GetLatestBlogs(ctx *gin.Context) {
 	stream, err := asc.Client.MetaGetFeedBlogs(context.Background(), &pb.BlogListReq{
 		Limit:      int32(limitInt),
 		Offset:     int32(offsetInt),
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Blog(),
 	})
 
 	if err != nil {
@@ -1272,7 +1205,7 @@ func (asc *BlogServiceClient) GetBlogsByTags(ctx *gin.Context) {
 		Tags:       tags.Tags,
 		Limit:      int32(limitInt),
 		Offset:     int32(offsetInt),
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Blog(),
 	})
 
 	if err != nil {
@@ -1353,7 +1286,7 @@ func (asc *BlogServiceClient) MyDraftBlogs(ctx *gin.Context) {
 		IsDraft:    true,
 		Limit:      5,
 		Offset:     0,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Blog(),
 	})
 
 	if err != nil {
@@ -1447,7 +1380,7 @@ func (asc *BlogServiceClient) MyPublishedBlogs(ctx *gin.Context) {
 		IsDraft:    false,
 		Limit:      int32(limitInt),
 		Offset:     int32(offsetInt),
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Blog(),
 	})
 
 	if err != nil {
@@ -1560,7 +1493,7 @@ func (asc *BlogServiceClient) UsersBlogs(ctx *gin.Context) {
 		Limit:            int32(limitInt),
 		Offset:           int32(offsetInt),
 		ExcludeGroupOnly: ctx.GetString("accountId") != userInfo.AccountId,
-		ClientInfo:       asc.createClientInfo(ctx),
+		ClientInfo:       utils.GetClientInfo(ctx).Blog(),
 	})
 
 	if err != nil {
@@ -1648,7 +1581,7 @@ func (asc *BlogServiceClient) MoveBlogToDraft(ctx *gin.Context) {
 	resp, err := asc.Client.MoveBlogToDraftStatus(context.Background(), &pb.BlogReq{
 		BlogId:     id,
 		AccountId:  accId,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Blog(),
 	})
 
 	if err != nil {
@@ -1705,7 +1638,7 @@ func (asc *BlogServiceClient) MoveBlogToDraft(ctx *gin.Context) {
 // 		IsDraft:    false,
 // 		Limit:      int32(limitInt),
 // 		Offset:     int32(offsetInt),
-// 		ClientInfo: asc.createClientInfo(ctx),
+// 		ClientInfo: utils.GetClientInfo(ctx).Blog(),
 // 	})
 
 // 	if err != nil {
@@ -1781,33 +1714,11 @@ func (asc *BlogServiceClient) MoveBlogToDraft(ctx *gin.Context) {
 func (asc *BlogServiceClient) GetPublishedBlogByBlogId(ctx *gin.Context) {
 	blogId := ctx.Param("blog_id")
 
-	// Get client information for activity tracking
-	clientInfo := utils.GetClientInfo(ctx)
-
-	// Get user account ID if authenticated (can be empty for anonymous users)
 	userAccountId := ctx.GetString("accountId")
-
-	resp, err := asc.Client.GetBlog(context.Background(), &pb.BlogReq{
-		BlogId:     blogId,
-		AccountId:  userAccountId, // Include user account ID for comprehensive tracking
-		IsDraft:    false,
-		Ip:         clientInfo.IPAddress,
-		Client:     clientInfo.ClientType,
-		SessionId:  clientInfo.SessionID,
-		UserAgent:  clientInfo.UserAgent,
-		Referrer:   clientInfo.Referrer,
-		Platform:   utils.GetBlogPlatform(ctx),
-		ClientInfo: asc.createClientInfo(ctx),
+	resp, err := asc.Client.GetBlog(ctx.Request.Context(), &pb.BlogReq{
+		BlogId:    blogId,
+		AccountId: userAccountId,
 	})
-
-	// If duration wasn't provided, we can use the gRPC call latency as a fallback
-	// or just log it separately. The instruction says "calculate and pass".
-	// However, we already passed the duration above. If it was 0, we can't
-	// easily "re-pass" it to the same call.
-	// But the BlogService itself could measure its own internal processing.
-
-	// For now, if the frontend didn't send it, we've fulfilled the "receive" part.
-
 	if err != nil {
 		if status, ok := status.FromError(err); ok {
 			switch status.Code() {
@@ -1841,6 +1752,12 @@ func (asc *BlogServiceClient) GetPublishedBlogByBlogId(ctx *gin.Context) {
 	if !asc.acl().CanViewPublished(ctx, blogMap, userAccountId) {
 		ctx.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "blog not found"})
 		return
+	}
+
+	delete(blogMap, "read_receipt")
+	if receipt := asc.issueRead(ctx, blogId, time.Now()); receipt != "" {
+		ctx.Header("Cache-Control", "private, no-store")
+		blogMap["read_receipt"] = receipt
 	}
 
 	likeCount, _ := asc.UserCli.GetNoOfLikeCounts(blogId)
@@ -2147,62 +2064,6 @@ func (asc *BlogServiceClient) GetNewsBySections(ctx *gin.Context) {
 			"requested_sections": request.Sections,
 			"total_unique_items": len(seenBlogIds),
 		},
-	})
-}
-
-// TrackBlogActivity handles dedicated activity tracking requests
-// POST /api/v2/blog/:blog_id/activity
-func (asc *BlogServiceClient) TrackBlogActivity(ctx *gin.Context) {
-	blogID := ctx.Param("blog_id")
-	if blogID == "" {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "blog_id is required"})
-		return
-	}
-	if !asc.acl().RequireCanViewPublished(ctx, blogID) {
-		return
-	}
-
-	// Get client information
-	userAccountId := ctx.GetString("accountId") // Can be empty for anonymous
-
-	// Parse request body for duration_ms or other interaction data
-	var reqBody struct {
-		DurationMs      int64  `json:"duration_ms"`
-		InteractionType string `json:"interaction_type"`
-	}
-
-	if err := ctx.ShouldBindJSON(&reqBody); err != nil {
-		// If JSON binding fails, check query params as fallback (backward compatibility)
-		reqBody.DurationMs = int64(utils.GetIntQuery(ctx, "duration_ms", 0))
-	}
-
-	// Default interaction type if not provided
-	if reqBody.InteractionType == "" {
-		if reqBody.DurationMs > 0 {
-			reqBody.InteractionType = "read_duration"
-		} else {
-			reqBody.InteractionType = "interaction"
-		}
-	}
-
-	// Call Blog Service
-	resp, err := asc.Client.TrackInteraction(context.Background(), &pb.TrackInteractionReq{
-		BlogId:          blogID,
-		AccountId:       userAccountId,
-		InteractionType: reqBody.InteractionType,
-		DurationMs:      reqBody.DurationMs,
-		ClientInfo:      asc.createClientInfo(ctx),
-	})
-
-	if err != nil {
-		asc.log.Errorw("failed to track blog interaction", "blog_id", blogID, "error", err)
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to track interaction"})
-		return
-	}
-
-	ctx.JSON(http.StatusOK, gin.H{
-		"success": resp.Success,
-		"message": resp.Message,
 	})
 }
 

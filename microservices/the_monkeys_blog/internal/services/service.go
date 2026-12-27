@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 	activitypb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_activity/pb"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_blog/pb"
 	"github.com/the-monkeys/the_monkeys/common/activity"
+	"github.com/the-monkeys/the_monkeys/common/analytics"
 	"github.com/the-monkeys/the_monkeys/common/audience"
 	"github.com/the-monkeys/the_monkeys/config"
 	"github.com/the-monkeys/the_monkeys/constants"
@@ -21,7 +21,6 @@ import (
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_blog/internal/database"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_blog/internal/models"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_blog/internal/seo"
-	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_blog/utils"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -81,258 +80,31 @@ func (blog *BlogService) extractUTMFromReferrer(referrer, utmParam string) strin
 	return ""
 }
 
-// ComprehensiveClientInfo represents all client information extracted from requests
-type ComprehensiveClientInfo struct {
-	// Basic client information
-	IPAddress string
-	Client    string
-	SessionID string
-	VisitorID string
-	UserAgent string
-	Referrer  string
-	Platform  pb.Platform
-
-	// Enhanced Browser fingerprinting
-	AcceptLanguage   string
-	AcceptEncoding   string
-	DNT              string
-	Timezone         string
-	ScreenResolution string
-	ColorDepth       string
-	DeviceMemory     string
-	Languages        []string
-
-	// Location & Geographic hints
-	Country        string
-	TimezoneOffset string
-
-	// Marketing & UTM tracking
-	UTMSource   string
-	UTMMedium   string
-	UTMCampaign string
-	UTMContent  string
-	UTMTerm     string
-
-	// Behavioral indicators
-	IsBot        bool
-	TrustScore   float64
-	RequestCount int32
-
-	// Technical environment
-	IsSecureContext   bool
-	ConnectionType    string
-	BrowserEngine     string
-	JavaScriptEnabled bool
-
-	// Timestamps
-	FirstSeen      string
-	LastSeen       string
-	CollectedAt    string
-	Origin         string
-	RealIp         string
-	ForwardedFor   string
-	ForwardedProto string
-	ForwardedHost  string
-	ForwardedPort  string
-	Os             string
-	Browser        string
-	Device         string
-	Accept         string
-	Connection     string
-	Referer        string
-	DeviceType     string
-	DurationMs     int64
+// Legacy RPC clients supplied these fields separately. New clients pass the
+// generated message directly, without allocating another copy of every field.
+type legacyClient interface {
+	GetSessionId() string
+	GetIp() string
+	GetUserAgent() string
+	GetReferrer() string
+	GetClient() string
+	GetPlatform() pb.Platform
 }
 
-// Helper method to extract comprehensive client info from any request type
-func (blog *BlogService) extractClientInfo(req interface{}) *ComprehensiveClientInfo {
-	var clientInfo *pb.ClientInfo
-	var sessionID, visitorID, ipAddress, userAgent, referrer, client string
+func (blog *BlogService) extractClientInfo(req any) *pb.ClientInfo {
+	current, ok := req.(interface{ GetClientInfo() *pb.ClientInfo })
+	if !ok {
+		return &pb.ClientInfo{SessionId: blog.generateSessionID()}
+	}
+	if v := current.GetClientInfo(); v != nil {
+		return v
+	}
+	var sessionID, ipAddress, userAgent, referrer, client string
 	var platform pb.Platform
-
-	// Extract ClientInfo from different request types
-	switch r := req.(type) {
-	case *pb.BlogReq:
-		if r != nil && r.GetClientInfo() != nil {
-			clientInfo = r.GetClientInfo()
-		} else if r != nil {
-			// Fallback to individual fields if ClientInfo not available
-			sessionID = r.GetSessionId()
-			ipAddress = r.GetIp()
-			userAgent = r.GetUserAgent()
-			referrer = r.GetReferrer()
-			platform = r.GetPlatform()
-			client = r.GetClient()
-		}
-	case *pb.DraftBlogRequest:
-		if r != nil && r.GetClientInfo() != nil {
-			clientInfo = r.GetClientInfo()
-		} else if r != nil {
-			// Fallback to individual fields if ClientInfo not available
-			sessionID = r.GetSessionId()
-			ipAddress = r.GetIp()
-			userAgent = r.GetUserAgent()
-			referrer = r.GetReferrer()
-			platform = r.GetPlatform()
-			client = r.GetClient()
-		}
-	case *pb.PublishBlogReq:
-		if r != nil && r.GetClientInfo() != nil {
-			clientInfo = r.GetClientInfo()
-		} else if r != nil {
-			// Fallback to individual fields if ClientInfo not available
-			sessionID = r.GetSessionId()
-			ipAddress = r.GetIp()
-			userAgent = r.GetUserAgent()
-			referrer = r.GetReferrer()
-			platform = r.GetPlatform()
-			client = r.GetClient()
-		}
-	case *pb.DeleteBlogReq:
-		if r != nil && r.GetClientInfo() != nil {
-			clientInfo = r.GetClientInfo()
-		} else if r != nil {
-			// Fallback to individual fields if ClientInfo not available
-			sessionID = r.GetSessionId()
-			ipAddress = r.GetIp()
-			userAgent = r.GetUserAgent()
-			referrer = r.GetReferrer()
-			platform = r.GetPlatform()
-			client = r.GetClient()
-		}
-	case *pb.BlogListReq:
-		if r != nil && r.GetClientInfo() != nil {
-			clientInfo = r.GetClientInfo()
-		} else if r != nil {
-			// Fallback to individual fields if ClientInfo not available
-			sessionID = r.GetSessionId()
-			ipAddress = r.GetIp()
-			userAgent = r.GetUserAgent()
-			referrer = r.GetReferrer()
-			platform = r.GetPlatform()
-			client = r.GetClient()
-		}
-	case *pb.SearchReq:
-		if r != nil && r.GetClientInfo() != nil {
-			clientInfo = r.GetClientInfo()
-		} else if r != nil {
-			// Fallback to individual fields if ClientInfo not available
-			sessionID = r.GetSessionId()
-			ipAddress = r.GetIp()
-			userAgent = r.GetUserAgent()
-			referrer = r.GetReferrer()
-			platform = r.GetPlatform()
-			client = r.GetClient()
-		}
-	case *pb.BlogByIdReq:
-		if r != nil && r.GetClientInfo() != nil {
-			clientInfo = r.GetClientInfo()
-		} else {
-			blog.logger.Debugf("BlogByIdReq doesn't have client tracking fields, using defaults")
-		}
-	case *pb.ArchiveBlogReq:
-		if r != nil && r.GetClientInfo() != nil {
-			clientInfo = r.GetClientInfo()
-		} else {
-			blog.logger.Debugf("ArchiveBlogReq doesn't have client tracking fields, using defaults")
-		}
-	case *pb.GetBlogsByTagsNameReq:
-		if r != nil && r.GetClientInfo() != nil {
-			clientInfo = r.GetClientInfo()
-		}
-	case *pb.GetBlogsReq:
-		if r != nil && r.GetClientInfo() != nil {
-			clientInfo = r.GetClientInfo()
-		}
-	case *pb.GetBlogsBySliceReq:
-		if r != nil && r.GetClientInfo() != nil {
-			clientInfo = r.GetClientInfo()
-		}
-	case *pb.TrackInteractionReq:
-		if r != nil && r.GetClientInfo() != nil {
-			clientInfo = r.GetClientInfo()
-		}
-	default:
-		// Fallback for unknown request types
-		blog.logger.Debugf("Unknown request type for client tracking: %T", req)
-		return &ComprehensiveClientInfo{
-			SessionID: blog.generateSessionID(),
-			Platform:  pb.Platform_PLATFORM_UNSPECIFIED,
-		}
+	if r, ok := req.(legacyClient); ok {
+		sessionID, ipAddress, userAgent = r.GetSessionId(), r.GetIp(), r.GetUserAgent()
+		referrer, platform, client = r.GetReferrer(), r.GetPlatform(), r.GetClient()
 	}
-
-	// If we have comprehensive ClientInfo, use it
-	if clientInfo != nil {
-		// Generate session ID if not provided
-		sessionIDFromClient := clientInfo.GetSessionId()
-		if sessionIDFromClient == "" {
-			sessionIDFromClient = blog.generateSessionID()
-		}
-
-		return &ComprehensiveClientInfo{
-			// Basic client information
-			IPAddress: clientInfo.GetIpAddress(),
-			Client:    clientInfo.GetClient(),
-			SessionID: sessionIDFromClient,
-			VisitorID: clientInfo.GetVisitorId(),
-			UserAgent: clientInfo.GetUserAgent(),
-			Referrer:  clientInfo.GetReferrer(),
-			Platform:  clientInfo.GetPlatform(),
-
-			// Enhanced Browser fingerprinting
-			AcceptLanguage:   clientInfo.GetAcceptLanguage(),
-			AcceptEncoding:   clientInfo.GetAcceptEncoding(),
-			DNT:              clientInfo.GetDnt(),
-			Timezone:         clientInfo.GetTimezone(),
-			ScreenResolution: clientInfo.GetScreenResolution(),
-			ColorDepth:       clientInfo.GetColorDepth(),
-			DeviceMemory:     clientInfo.GetDeviceMemory(),
-			Languages:        clientInfo.GetLanguages(),
-
-			// Location & Geographic hints
-			Country:        clientInfo.GetCountry(),
-			TimezoneOffset: clientInfo.GetTimezoneOffset(),
-
-			// Marketing & UTM tracking
-			UTMSource:   clientInfo.GetUtmSource(),
-			UTMMedium:   clientInfo.GetUtmMedium(),
-			UTMCampaign: clientInfo.GetUtmCampaign(),
-			UTMContent:  clientInfo.GetUtmContent(),
-			UTMTerm:     clientInfo.GetUtmTerm(),
-
-			// Behavioral indicators
-			IsBot:        clientInfo.GetIsBot(),
-			TrustScore:   float64(clientInfo.GetTrustScore()),
-			RequestCount: clientInfo.GetRequestCount(),
-
-			// Technical environment
-			IsSecureContext:   clientInfo.GetIsSecureContext(),
-			ConnectionType:    clientInfo.GetConnectionType(),
-			BrowserEngine:     clientInfo.GetBrowserEngine(),
-			JavaScriptEnabled: clientInfo.GetJavascriptEnabled(),
-			Browser:           clientInfo.GetBrowser(),
-			Accept:            clientInfo.GetAccept(),
-			Connection:        clientInfo.GetConnection(),
-			Origin:            clientInfo.GetOrigin(),
-			Referer:           clientInfo.GetReferrer(),
-			RealIp:            clientInfo.GetRealIp(),
-			ForwardedFor:      clientInfo.GetForwardedFor(),
-			ForwardedHost:     clientInfo.GetForwardedHost(),
-			ForwardedPort:     clientInfo.GetForwardedPort(),
-			ForwardedProto:    clientInfo.GetForwardedProto(),
-			Os:                clientInfo.GetOs(),
-			DeviceType:        clientInfo.GetDeviceType(),
-
-			// Timestamps
-			FirstSeen:   clientInfo.GetFirstSeen(),
-			LastSeen:    clientInfo.GetLastSeen(),
-			CollectedAt: clientInfo.GetCollectedAt(),
-			DurationMs:  clientInfo.GetDurationMs(),
-		}
-	}
-
-	// Fallback to individual fields if ClientInfo not available
-
 	// Extract what we can from UserAgent and other available fields
 	var isBot bool
 	var browserEngine, acceptLanguage string
@@ -393,12 +165,11 @@ func (blog *BlogService) extractClientInfo(req interface{}) *ComprehensiveClient
 	}
 
 	// Create comprehensive structure with available individual field data and intelligent defaults
-	return &ComprehensiveClientInfo{
+	return &pb.ClientInfo{
 		// Basic client information (available from individual fields)
-		IPAddress: ipAddress,
+		IpAddress: ipAddress,
 		Client:    client,
-		SessionID: sessionID,
-		VisitorID: visitorID,
+		SessionId: sessionID,
 		UserAgent: userAgent,
 		Referrer:  referrer,
 		Platform:  platform,
@@ -406,7 +177,7 @@ func (blog *BlogService) extractClientInfo(req interface{}) *ComprehensiveClient
 		// Enhanced fields (intelligent extraction from available data)
 		AcceptLanguage:   acceptLanguage,
 		AcceptEncoding:   "gzip, deflate, br", // Common default
-		DNT:              "0",                 // Default: tracking allowed
+		Dnt:              "0",                 // Default: tracking allowed
 		Timezone:         "UTC",               // Default timezone
 		ScreenResolution: "",                  // Cannot determine from server-side
 		ColorDepth:       "24",                // Common default
@@ -418,11 +189,11 @@ func (blog *BlogService) extractClientInfo(req interface{}) *ComprehensiveClient
 		TimezoneOffset: "+00:00", // UTC default
 
 		// Marketing & UTM tracking (extract from referrer if possible)
-		UTMSource:   blog.extractUTMFromReferrer(referrer, "utm_source"),
-		UTMMedium:   blog.extractUTMFromReferrer(referrer, "utm_medium"),
-		UTMCampaign: blog.extractUTMFromReferrer(referrer, "utm_campaign"),
-		UTMContent:  blog.extractUTMFromReferrer(referrer, "utm_content"),
-		UTMTerm:     blog.extractUTMFromReferrer(referrer, "utm_term"),
+		UtmSource:   blog.extractUTMFromReferrer(referrer, "utm_source"),
+		UtmMedium:   blog.extractUTMFromReferrer(referrer, "utm_medium"),
+		UtmCampaign: blog.extractUTMFromReferrer(referrer, "utm_campaign"),
+		UtmContent:  blog.extractUTMFromReferrer(referrer, "utm_content"),
+		UtmTerm:     blog.extractUTMFromReferrer(referrer, "utm_term"),
 
 		// Behavioral indicators (intelligent calculation)
 		IsBot:        isBot,
@@ -433,7 +204,7 @@ func (blog *BlogService) extractClientInfo(req interface{}) *ComprehensiveClient
 		IsSecureContext:   isSecureContext,
 		ConnectionType:    "", // Cannot determine from server-side
 		BrowserEngine:     browserEngine,
-		JavaScriptEnabled: jsEnabled,
+		JavascriptEnabled: jsEnabled,
 
 		// Timestamps
 		FirstSeen:   time.Now().Format(time.RFC3339),
@@ -442,105 +213,17 @@ func (blog *BlogService) extractClientInfo(req interface{}) *ComprehensiveClient
 	}
 }
 
-// Helper method to detect platform from user agent or request platform
-func (blog *BlogService) detectPlatform(userAgent string, reqPlatform pb.Platform) activitypb.Platform {
-	// If platform is provided in request, convert it
-	switch reqPlatform {
-	case pb.Platform_PLATFORM_WEB:
-		return activitypb.Platform_PLATFORM_WEB
-	case pb.Platform_PLATFORM_MOBILE:
-		return activitypb.Platform_PLATFORM_MOBILE
-	case pb.Platform_PLATFORM_TABLET:
-		return activitypb.Platform_PLATFORM_TABLET
-	case pb.Platform_PLATFORM_API:
-		return activitypb.Platform_PLATFORM_API
-	case pb.Platform_PLATFORM_DESKTOP:
-		return activitypb.Platform_PLATFORM_DESKTOP
-	default:
-		// Detect from user agent if platform not specified
-		if userAgent != "" {
-			userAgent = strings.ToLower(userAgent)
-			if strings.Contains(userAgent, "mobile") || strings.Contains(userAgent, "android") || strings.Contains(userAgent, "iphone") {
-				return activitypb.Platform_PLATFORM_MOBILE
-			}
-			if strings.Contains(userAgent, "tablet") || strings.Contains(userAgent, "ipad") {
-				return activitypb.Platform_PLATFORM_TABLET
-			}
-		}
-		return activitypb.Platform_PLATFORM_WEB
-	}
-}
-
-// Helper method to track blog activities with comprehensive client information
-func (blog *BlogService) trackBlogActivity(accountId, action, resource, resourceId string, req interface{}) {
-	// Extract comprehensive client information
-
+func (blog *BlogService) trackBlogActivity(accountId, action, resource, resourceId string, req any) {
 	clientInfo := blog.extractClientInfo(req)
-
-	toInt32 := func(s string) int32 {
-		v, _ := strconv.ParseInt(s, 10, 32)
-		return int32(v)
+	activityClientInfo := activity.Client(clientInfo, clientInfo.Platform.String(), activitypb.ActivityCategory_CATEGORY_CONTENT)
+	if activityClientInfo.XSessionId == "" {
+		activityClientInfo.XSessionId = blog.generateSessionID()
 	}
-
-	colorDepth := toInt32(clientInfo.ColorDepth)
-
-	var screenWidth, screenHeight int32
-	parts := strings.Split(clientInfo.ScreenResolution, "x")
-	if len(parts) == 2 {
-		screenWidth = toInt32(parts[0])
-		screenHeight = toInt32(parts[1])
-	}
-
-	timezoneOffset := toInt32(clientInfo.TimezoneOffset)
-
-	// Create comprehensive ClientInfo for activity tracking
-	activityClientInfo := &activitypb.ClientInfo{
-		IpAddress:         clientInfo.IPAddress,
-		UserAgent:         clientInfo.UserAgent,
-		AcceptLanguage:    clientInfo.AcceptLanguage,
-		AcceptEncoding:    clientInfo.AcceptEncoding,
-		Dnt:               clientInfo.DNT,
-		Referer:           clientInfo.Referrer,
-		Platform:          blog.detectPlatform(clientInfo.UserAgent, clientInfo.Platform),
-		Country:           clientInfo.Country,
-		IsBot:             clientInfo.IsBot,
-		TrustScore:        clientInfo.TrustScore,
-		BrowserEngine:     clientInfo.BrowserEngine,
-		UtmSource:         clientInfo.UTMSource,
-		UtmMedium:         clientInfo.UTMMedium,
-		UtmCampaign:       clientInfo.UTMCampaign,
-		UtmTerm:           clientInfo.UTMTerm,
-		UtmContent:        clientInfo.UTMContent,
-		Timezone:          clientInfo.Timezone,
-		Languages:         clientInfo.Languages,
-		XClientId:         "", // TODO: Extract if available
-		XSessionId:        clientInfo.SessionID,
-		VisitorId:         clientInfo.VisitorID,
-		ColorDepth:        colorDepth,
-		ScreenWidth:       screenWidth,
-		ScreenHeight:      screenHeight,
-		TimezoneOffset:    timezoneOffset,
-		JavascriptEnabled: clientInfo.JavaScriptEnabled,
-		RequestCount:      clientInfo.RequestCount,
-		// IsSecureContext:   clientInfo.IsSecureContext,
-		// Additional fields that can be populated from comprehensive client info
-		Connection:      clientInfo.ConnectionType,
-		Origin:          clientInfo.Origin,
-		XRealIp:         clientInfo.RealIp,
-		XForwardedFor:   clientInfo.ForwardedFor,
-		XForwardedProto: clientInfo.ForwardedProto,
-		XForwardedHost:  clientInfo.ForwardedHost,
-		Accept:          clientInfo.Accept,
-		Browser:         clientInfo.Browser,
-		Os:              clientInfo.Os,
-		DeviceType:      activitypb.DeviceType(utils.GetDeviceType(clientInfo.DeviceType)), // converting device type (desktop, mobile and table to enum 1,2,3)
-	}
-
 	// Create enhanced activity tracking request with comprehensive client data
 	activityReq := &activitypb.TrackActivityRequest{
 		UserId:     accountId,
 		AccountId:  accountId,
-		SessionId:  clientInfo.SessionID,
+		SessionId:  activityClientInfo.XSessionId,
 		Category:   activitypb.ActivityCategory_CATEGORY_CONTENT,
 		Action:     action,
 		Resource:   resource,
@@ -550,16 +233,15 @@ func (blog *BlogService) trackBlogActivity(accountId, action, resource, resource
 		DurationMs: clientInfo.DurationMs,
 	}
 
-	// Log comprehensive client tracking information for debugging
-	blog.logger.Debugf("Tracking %s activity for user %s - IP: %s, Platform: %s, UserAgent: %s, Country: %s, UTM Source: %s, Trust Score: %f, Browser: %s",
-		action, accountId, clientInfo.IPAddress, clientInfo.Platform,
-		clientInfo.UserAgent, clientInfo.Country, clientInfo.UTMSource,
-		clientInfo.TrustScore, clientInfo.BrowserEngine)
+	if action == constants.READ_BLOG || action == "read_duration" {
+		activityClientInfo.Os, activityClientInfo.OsVersion = analytics.SplitVersion(clientInfo.Os)
+		activityClientInfo.Browser, activityClientInfo.BrowserVersion = analytics.SplitVersion(clientInfo.Browser)
+	}
 
 	// Enhanced: Fetch and include detailed metadata for recommendation engine
 	var metadata map[string]interface{}
 
-	if resource == "blog" && resourceId != "" {
+	if resource == "blog" && resourceId != "" && action != constants.READ_BLOG && action != "read_duration" {
 		// Fetch comprehensive blog metadata
 		metadata = blog.fetchBlogMetadataForActivity(context.Background(), resourceId)
 	} else if resource == "search" && resourceId != "" {
@@ -1309,9 +991,6 @@ func (blog *BlogService) TrackInteraction(ctx context.Context, req *pb.TrackInte
 	if req.DurationMs > 0 {
 		req.ClientInfo.DurationMs = req.DurationMs
 	}
-
-	blog.logger.Debugf("TrackInteraction: Propagating DurationMs=%d to ClientInfo.DurationMs=%d for BlogID=%s, SessionID=%s",
-		req.DurationMs, req.ClientInfo.DurationMs, req.BlogId, req.ClientInfo.SessionId)
 
 	blog.trackBlogActivity(req.AccountId, req.InteractionType, "blog", req.BlogId, req)
 

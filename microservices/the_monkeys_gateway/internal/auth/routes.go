@@ -30,72 +30,6 @@ type ServiceClient struct {
 	googleOauthConfig *oauth2.Config
 }
 
-// createClientInfo creates a comprehensive ClientInfo protobuf message from gin context
-func (asc *ServiceClient) createClientInfo(ctx *gin.Context) *pb.ClientInfo {
-	// Get comprehensive client information using enhanced utility function
-	clientInfo := utils.GetClientInfo(ctx)
-
-	// Get platform enum for protobuf
-	platform := utils.GetAuthPlatform(ctx)
-
-	ci := &pb.ClientInfo{
-		// Basic client information
-		IpAddress: clientInfo.IPAddress,
-		Client:    clientInfo.ClientType,
-		SessionId: clientInfo.SessionID,
-		VisitorId: clientInfo.VisitorID,
-		UserAgent: clientInfo.UserAgent,
-		Referrer:  clientInfo.Referrer,
-		Platform:  platform,
-
-		// Enhanced Browser fingerprinting
-		AcceptLanguage:   clientInfo.AcceptLanguage,
-		AcceptEncoding:   clientInfo.AcceptEncoding,
-		Dnt:              clientInfo.DNT,
-		Timezone:         clientInfo.Timezone,
-		ScreenResolution: clientInfo.ScreenResolution,
-		ColorDepth:       clientInfo.ColorDepth,
-		DeviceMemory:     clientInfo.DeviceMemory,
-		Languages:        clientInfo.Languages,
-		Origin:           clientInfo.Origin,
-		DeviceType:       clientInfo.DeviceType,
-		Browser:          clientInfo.Browser,
-		Accept:           clientInfo.Accept,
-		Os:               clientInfo.Os,
-		ForwardedFor:     clientInfo.ForwardedFor,
-		ForwardedHost:    clientInfo.ForwardedHost,
-		ForwardedProto:   clientInfo.ForwardedProto,
-
-		// Location & Geographic hints
-		Country:        clientInfo.Country,
-		TimezoneOffset: clientInfo.TimezoneOffset,
-
-		// Marketing & UTM tracking
-		UtmSource:   clientInfo.UTMSource,
-		UtmMedium:   clientInfo.UTMMedium,
-		UtmCampaign: clientInfo.UTMCampaign,
-		UtmContent:  clientInfo.UTMContent,
-		UtmTerm:     clientInfo.UTMTerm,
-
-		// Behavioral indicators
-		IsBot:        clientInfo.IsBot,
-		TrustScore:   clientInfo.TrustScore,
-		RequestCount: int32(clientInfo.RequestCount),
-
-		// Technical environment
-		IsSecureContext:   clientInfo.IsSecureContext,
-		ConnectionType:    clientInfo.ConnectionType,
-		BrowserEngine:     clientInfo.BrowserEngine,
-		JavascriptEnabled: clientInfo.JavaScriptEnabled,
-
-		// Timestamps
-		FirstSeen:   clientInfo.FirstSeen,
-		LastSeen:    clientInfo.LastSeen,
-		CollectedAt: clientInfo.CollectedAt,
-	}
-	return ci
-}
-
 // InitServiceClient initializes the gRPC connection to the auth service.
 func InitServiceClient(cfg *config.Config, log *zap.SugaredLogger) pb.AuthServiceClient {
 	authService := fmt.Sprintf("%s:%d", cfg.Microservices.TheMonkeysAuthz, cfg.Microservices.AuthzPort)
@@ -198,14 +132,7 @@ func (asc *ServiceClient) Register(ctx *gin.Context) {
 	}
 
 	// Get comprehensive client information using helper function
-	clientInfo := asc.createClientInfo(ctx)
-
-	// Todo: Remove this after testing
-	fmt.Printf("clientInfo: %v\n", clientInfo)
-
-	// Log registration attempt with enhanced tracking
-	asc.Log.Debug("Registration attempt from IP: %s, User-Agent: %s, Platform: %s, SessionID: %s",
-		clientInfo.IpAddress, clientInfo.UserAgent, clientInfo.Platform, clientInfo.SessionId)
+	clientInfo := utils.GetClientInfo(ctx).Auth()
 
 	res, err := asc.Client.RegisterUser(context.Background(), &pb.RegisterUserRequest{
 
@@ -268,7 +195,7 @@ func (asc *ServiceClient) InitiateRegistration(ctx *gin.Context) {
 		LastName:   body.LastName,
 		Email:      body.Email,
 		Password:   body.Password,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Auth(),
 	})
 	if err != nil {
 		asc.handleGRPCError(ctx, err)
@@ -292,7 +219,7 @@ func (asc *ServiceClient) VerifyRegistrationOTP(ctx *gin.Context) {
 	res, err := asc.Client.VerifyRegistrationOTP(context.Background(), &pb.VerifyRegistrationOTPReq{
 		Email:      body.Email,
 		OtpCode:    body.OTPCode,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Auth(),
 	})
 	if err != nil {
 		asc.handleGRPCError(ctx, err)
@@ -321,7 +248,7 @@ func (asc *ServiceClient) ResendRegistrationOTP(ctx *gin.Context) {
 
 	res, err := asc.Client.ResendRegistrationOTP(context.Background(), &pb.ResendRegistrationOTPReq{
 		Email:      body.Email,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Auth(),
 	})
 	if err != nil {
 		asc.handleGRPCError(ctx, err)
@@ -345,7 +272,7 @@ func (asc *ServiceClient) VerifyResetOTP(ctx *gin.Context) {
 	res, err := asc.Client.VerifyResetOTP(context.Background(), &pb.VerifyResetOTPReq{
 		Email:      body.Email,
 		OtpCode:    body.OTPCode,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Auth(),
 	})
 	if err != nil {
 		asc.handleGRPCError(ctx, err)
@@ -384,8 +311,6 @@ func (asc *ServiceClient) handleGRPCError(ctx *gin.Context, err error) {
 func (asc *ServiceClient) Login(ctx *gin.Context) {
 	body := LoginRequestBody{}
 
-	asc.Log.Infof("traffic is coming from ip: %v", ctx.ClientIP())
-
 	if err := ctx.BindJSON(&body); err != nil {
 		asc.Log.Errorf("json body is not correct, error: %v", err)
 		_ = ctx.AbortWithError(http.StatusBadRequest, err)
@@ -397,7 +322,7 @@ func (asc *ServiceClient) Login(ctx *gin.Context) {
 	res, err := asc.Client.Login(context.Background(), &pb.LoginUserRequest{
 		Email:      body.Email,
 		Password:   body.Password,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Auth(),
 	})
 
 	if err != nil {
@@ -468,7 +393,7 @@ func (asc *ServiceClient) ForgotPassword(ctx *gin.Context) {
 
 	res, err := asc.Client.ForgotPassword(context.Background(), &pb.ForgotPasswordReq{
 		Email:      body.Email,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Auth(),
 	})
 
 	if err != nil {
@@ -496,7 +421,7 @@ func (asc *ServiceClient) PasswordResetEmailVerification(ctx *gin.Context) {
 	res, err := asc.Client.ResetPassword(context.Background(), &pb.ResetPasswordReq{
 		Username:   userAny,
 		Token:      secretAny,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Auth(),
 	})
 
 	if err != nil {
@@ -572,7 +497,7 @@ func (asc *ServiceClient) UpdatePassword(ctx *gin.Context) {
 		Password:   pass.NewPassword,
 		Username:   res.UserName,
 		Email:      res.Email,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Auth(),
 	})
 	if err != nil {
 		if status, ok := status.FromError(err); ok {
@@ -604,7 +529,7 @@ func (asc *ServiceClient) ReqEmailVerification(ctx *gin.Context) {
 
 	res, err := asc.Client.RequestForEmailVerification(context.Background(), &pb.EmailVerificationReq{
 		Email:      vrEmail.Email,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Auth(),
 	})
 
 	if err != nil {
@@ -638,7 +563,7 @@ func (asc *ServiceClient) VerifyEmail(ctx *gin.Context) {
 	res, err := asc.Client.VerifyEmail(context.Background(), &pb.VerifyEmailReq{
 		Username:   username,
 		Token:      evSecret,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Auth(),
 	})
 
 	if err != nil {
@@ -737,7 +662,7 @@ func (asc *ServiceClient) UpdateUserName(ctx *gin.Context) {
 	resp, err := asc.Client.UpdateUsername(context.Background(), &pb.UpdateUsernameReq{
 		CurrentUsername: currentUsername,
 		NewUsername:     newUsername.Username,
-		ClientInfo:      asc.createClientInfo(ctx),
+		ClientInfo:      utils.GetClientInfo(ctx).Auth(),
 	})
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
@@ -787,7 +712,7 @@ func (asc *ServiceClient) ChangePasswordWithCurrentPassword(ctx *gin.Context) {
 		Username:        username,
 		CurrentPassword: updatePass.CurrentPassword,
 		NewPassword:     updatePass.NewPassword,
-		ClientInfo:      asc.createClientInfo(ctx),
+		ClientInfo:      utils.GetClientInfo(ctx).Auth(),
 	})
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
@@ -825,7 +750,7 @@ func (asc *ServiceClient) UpdateEmailAddress(ctx *gin.Context) {
 	resp, err := asc.Client.UpdateEmailId(context.Background(), &pb.UpdateEmailIdReq{
 		Username:   username,
 		NewEmail:   emailBody.Email,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Auth(),
 	})
 
 	if err != nil {
@@ -895,7 +820,7 @@ func (asc *ServiceClient) HandleGoogleCallback(c *gin.Context) {
 		LoginMethod: pb.RegisterUserRequest_GOOGLE_ACC,
 		FirstName:   userInfo.GivenName,
 		LastName:    userInfo.FamilyName,
-		ClientInfo:  asc.createClientInfo(c),
+		ClientInfo:  utils.GetClientInfo(c).Auth(),
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to login using google"})
@@ -961,7 +886,7 @@ func (asc *ServiceClient) InitiateEmailChange(ctx *gin.Context) {
 	res, err := asc.Client.InitiateEmailChange(context.Background(), &pb.InitiateEmailChangeReq{
 		Username:   username,
 		NewEmail:   body.NewEmail,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Auth(),
 	})
 	if err != nil {
 		asc.handleGRPCError(ctx, err)
@@ -992,7 +917,7 @@ func (asc *ServiceClient) VerifyEmailChangeOTP(ctx *gin.Context) {
 		Username:   username,
 		NewEmail:   body.NewEmail,
 		OtpCode:    body.OTPCode,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Auth(),
 	})
 	if err != nil {
 		asc.handleGRPCError(ctx, err)
@@ -1026,7 +951,7 @@ func (asc *ServiceClient) ResendEmailChangeOTP(ctx *gin.Context) {
 	res, err := asc.Client.ResendEmailChangeOTP(context.Background(), &pb.ResendEmailChangeOTPReq{
 		Username:   username,
 		NewEmail:   body.NewEmail,
-		ClientInfo: asc.createClientInfo(ctx),
+		ClientInfo: utils.GetClientInfo(ctx).Auth(),
 	})
 	if err != nil {
 		asc.handleGRPCError(ctx, err)
@@ -1059,7 +984,7 @@ func (asc *ServiceClient) RequestUserVerification(ctx *gin.Context) {
 		VerificationType: body.VerificationType,
 		ProofUrls:        body.ProofURLs,
 		AdditionalInfo:   body.AdditionalInfo,
-		ClientInfo:       asc.createClientInfo(ctx),
+		ClientInfo:       utils.GetClientInfo(ctx).Auth(),
 	})
 	if err != nil {
 		asc.handleGRPCError(ctx, err)
@@ -1116,7 +1041,7 @@ func (asc *ServiceClient) ReviewUserVerification(ctx *gin.Context) {
 		ReviewerUsername: reviewerUsername,
 		Approved:         body.Approved,
 		RejectionReason:  body.RejectionReason,
-		ClientInfo:       asc.createClientInfo(ctx),
+		ClientInfo:       utils.GetClientInfo(ctx).Auth(),
 	})
 	if err != nil {
 		asc.handleGRPCError(ctx, err)

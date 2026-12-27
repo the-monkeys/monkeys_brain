@@ -87,7 +87,7 @@ func (as *AuthzSvc) InitiateEmailChange(ctx context.Context, req *pb.InitiateEma
 
 	// Track activity
 	clientInfo := as.extractClientInfo(req)
-	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IPAddress, clientInfo.Client)
+	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IpAddress, clientInfo.Client)
 	as.trackAuthActivity(user, "initiate_email_change", req)
 
 	return &pb.InitiateEmailChangeRes{
@@ -156,7 +156,7 @@ func (as *AuthzSvc) VerifyEmailChangeOTP(ctx context.Context, req *pb.VerifyEmai
 
 	// Track activity
 	clientInfo := as.extractClientInfo(req)
-	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IPAddress, clientInfo.Client)
+	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IpAddress, clientInfo.Client)
 	as.trackAuthActivity(user, "verify_email_change", req)
 
 	// Send notification emails to BOTH old and new addresses.

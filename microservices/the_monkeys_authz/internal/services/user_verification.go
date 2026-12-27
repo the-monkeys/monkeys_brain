@@ -83,7 +83,7 @@ func (as *AuthzSvc) RequestUserVerification(ctx context.Context, req *pb.Request
 
 	// Track activity
 	clientInfo := as.extractClientInfo(req)
-	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IPAddress, clientInfo.Client)
+	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IpAddress, clientInfo.Client)
 	as.trackAuthActivity(user, "request_user_verification", req)
 
 	as.logger.Infof("verification request submitted for user %s (type: %s)", req.Username, req.VerificationType)
