@@ -15,6 +15,7 @@ import (
 	"github.com/the-monkeys/the_monkeys/constants"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/blogacl"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/utils"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -1219,12 +1220,26 @@ func (asc *BlogServiceClient) GetBlogStats(ctx *gin.Context) {
 	// Default is empty string which the activity service treats as 30d daily + 48h hourly
 	timeRange := ctx.DefaultQuery("time_range", "")
 
-	resp, err := asc.ActivityCli.GetContentAnalytics(ctx.Request.Context(), &activity_pb.GetContentAnalyticsRequest{
+	call, cancel := context.WithTimeout(ctx.Request.Context(), 5*time.Second)
+	defer cancel()
+	if asc.ActivityCli == nil {
+		ctx.Header("Retry-After", "2")
+		ctx.JSON(http.StatusServiceUnavailable, gin.H{"error": "stats temporarily unavailable"})
+		return
+	}
+	resp, err := asc.ActivityCli.GetContentAnalytics(call, &activity_pb.GetContentAnalyticsRequest{
 		ContentId:   blogID,
 		ContentType: "blog",
 		TimeRange:   timeRange,
-	})
-
+	}, grpc.WaitForReady(true))
+	if blogacl.RetryableReadError(ctx, err) {
+		return
+	}
+	if err == nil && (resp == nil || resp.GetStatusCode() >= 500 || resp.GetError() != nil) {
+		ctx.Header("Retry-After", "2")
+		ctx.JSON(http.StatusServiceUnavailable, gin.H{"error": "stats temporarily unavailable"})
+		return
+	}
 	if err != nil {
 		asc.log.Errorw("failed to get blog stats", "error", err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to get blog stats"})

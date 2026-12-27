@@ -138,11 +138,7 @@ func main() {
 	snapshot.RegisterRoutes(server.router, cfg, log)
 
 	// Health check endpoint
-	server.router.GET("/healthz", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{
-			"status": "healthy",
-		})
-	})
+	server.router.GET("/healthz", readiness(blogClient.Health, userClient.ActivityHealth))
 
 	printBanner(cfg)
 	server.start(context.Background(), cfg, log)

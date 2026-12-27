@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"go.uber.org/zap"
+	health "google.golang.org/grpc/health/grpc_health_v1"
 
 	activity_pb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_activity/pb"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_blog/pb"
@@ -20,15 +21,12 @@ import (
 	"github.com/the-monkeys/the_monkeys/common/audience"
 	"github.com/the-monkeys/the_monkeys/config"
 	"github.com/the-monkeys/the_monkeys/constants"
-	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/activity"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/auth"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/user_service"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/middleware"
 
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/utils"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -43,6 +41,7 @@ var upgrader = websocket.Upgrader{
 }
 
 type BlogServiceClient struct {
+	Health      health.HealthClient
 	Client      pb.BlogServiceClient
 	UserCli     *user_service.UserServiceClient
 	ActivityCli activity_pb.ActivityServiceClient
@@ -51,15 +50,16 @@ type BlogServiceClient struct {
 	log         *zap.SugaredLogger
 }
 
-func NewBlogServiceClient(cfg *config.Config, log *zap.SugaredLogger) pb.BlogServiceClient {
+func NewBlogServiceClient(cfg *config.Config, log *zap.SugaredLogger) (pb.BlogServiceClient, health.HealthClient) {
 	blogService := fmt.Sprintf("%s:%d", cfg.Microservices.TheMonkeysBlog, cfg.Microservices.BlogPort)
-	cc, err := grpc.NewClient(blogService, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	cc, err := utils.NewReadClient(blogService)
 	if err != nil {
 		log.Errorf("cannot dial to blog server: %v", err)
+		return nil, nil
 	}
 
 	log.Infof("✅ the monkeys gateway is dialing to the blog rpc server at: %v", blogService)
-	return pb.NewBlogServiceClient(cc)
+	return pb.NewBlogServiceClient(cc), health.NewHealthClient(cc)
 }
 
 func RegisterBlogRouter(router *gin.Engine, cfg *config.Config, authClient *auth.ServiceClient, userClient *user_service.UserServiceClient, log *zap.SugaredLogger) *BlogServiceClient {
@@ -68,13 +68,15 @@ func RegisterBlogRouter(router *gin.Engine, cfg *config.Config, authClient *auth
 	mware := auth.InitAuthMiddleware(authClient, log)
 
 	blogClient := &BlogServiceClient{
-		Client:      NewBlogServiceClient(cfg, log),
-		UserCli:     userClient,
-		ActivityCli: activity.NewActivityServiceClient(cfg, log),
-		config:      cfg,
-		log:         log,
+		UserCli: userClient,
+		config:  cfg,
+		log:     log,
 	}
 
+	if userClient != nil {
+		blogClient.ActivityCli = userClient.ActivityCli
+	}
+	blogClient.Client, blogClient.Health = NewBlogServiceClient(cfg, log)
 	registerOrbiterFeed(router, rateLimiter)
 
 	// -------------------------------------------------- V1 API in use --------------------------------------------------

@@ -52,14 +52,6 @@ func main() {
 	defer logger.Sync()
 
 	host := fmt.Sprintf("%s:%d", cfg.Microservices.TheMonkeysBlog, cfg.Microservices.BlogPort)
-	// Bind to all interfaces for health checks to work
-	listenAddr := fmt.Sprintf("0.0.0.0:%d", cfg.Microservices.BlogPort)
-	lis, err := net.Listen("tcp", listenAddr)
-	if err != nil {
-		logg.Fatalf("failed to listen", "host", listenAddr, "err", err)
-		return
-	}
-
 	osClient, err := database.NewElasticsearchClient(cfg.Opensearch.Host, cfg.Opensearch.Username, cfg.Opensearch.Password, logg)
 	if err != nil {
 		logg.Fatalf("cannot get the opensearch client", "err", err)
@@ -117,6 +109,14 @@ func main() {
 		stopTopicSemantics()
 		blogScheduler.Stop()
 	}()
+
+	// Accept connections only after dependency initialization.
+	listenAddr := fmt.Sprintf("0.0.0.0:%d", cfg.Microservices.BlogPort)
+	lis, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		logg.Fatalf("failed to listen", "host", listenAddr, "err", err)
+		return
+	}
 
 	grpcServer := grpc.NewServer()
 	pb.RegisterBlogServiceServer(grpcServer, blogService)
