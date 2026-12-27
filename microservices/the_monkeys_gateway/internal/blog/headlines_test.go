@@ -15,7 +15,12 @@ import (
 )
 
 func TestOrbiterPublicRoutes(t *testing.T) {
+	started := make(chan struct{})
+	var reads atomic.Int32
 	reader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if reads.Add(1) == 1 {
+			close(started)
+		}
 		if r.URL.Path != "/v1/headlines" {
 			t.Errorf("unexpected reader path %s", r.URL.Path)
 		}
@@ -31,6 +36,11 @@ func TestOrbiterPublicRoutes(t *testing.T) {
 	t.Setenv("ORBITER_SEO_START_AT", "2024-12-31T00:00:00Z")
 	router := gin.New()
 	registerOrbiterFeed(router, func(c *gin.Context) { c.Next() })
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("configured feed did not start its initial read")
+	}
 	if len(router.Routes()) != 2 {
 		t.Fatal("expected only the public list and story routes")
 	}
@@ -53,6 +63,9 @@ func TestOrbiterPublicRoutes(t *testing.T) {
 	}
 	if got := get("inbox").Code; got != 404 {
 		t.Fatalf("removed inbox route returned %d", got)
+	}
+	if reads.Load() != 1 {
+		t.Fatal("startup, list and detail did not share one read")
 	}
 }
 
@@ -257,6 +270,12 @@ func TestPublicStoryReader(t *testing.T) {
 		t.Fatal(index)
 	}
 	get("/stories/"+f.items[1].ID, 200)
+	batch = []headline{second, story}
+	f.next = time.Time{}
+	if page := get("/headlines?limit=1", 200); !strings.Contains(page, `"has_briefs":true`) || strings.Contains(page, id) {
+		t.Fatal("brief below the visible window was not counted correctly")
+	}
+	batch = []headline{story, second}
 	batch[0].Title = "Updated"
 	f.next = time.Time{}
 	if !strings.Contains(get("/stories/"+id, 200), "Updated") {
@@ -265,6 +284,9 @@ func TestPublicStoryReader(t *testing.T) {
 	batch = batch[1:]
 	f.next = time.Time{}
 	get("/stories/"+id, 404)
+	if page := get("/headlines", 200); !strings.Contains(page, `"has_briefs":false`) {
+		t.Fatal("withdrawn brief still advertised")
+	}
 }
 
 func TestHeadlineLaunchBoundary(t *testing.T) {

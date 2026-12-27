@@ -1,6 +1,6 @@
 # Orbiter on Monkeys
 
-Orbiter owns collection, permissions, article storage and approved briefs. The Monkeys Gateway fetches the public feed on demand and keeps one bounded, in-memory snapshot per process. The web app reads through the Gateway. Blog and PostgreSQL have no Orbiter integration.
+Orbiter owns collection, permissions, article storage and approved briefs. When configured, the Monkeys Gateway starts one shared read at startup and refreshes on demand. Each process keeps a bounded, in-memory snapshot. The web app reads through the Gateway. Blog and the Monkeys database have no Orbiter integration.
 
 ## Deployment
 
@@ -16,7 +16,7 @@ To disable news, unset `ORBITER_HEADLINES_URL`, recreate the Gateway instances a
 
 ## Public news and on-site reading
 
-The Gateway reads a public archive on demand and shares one snapshot across visitors per process. `GET /api/v2/orbiter/headlines` returns `{"headlines":[]}` when disabled. The upstream reader supplies `headlines` in descending publication order with `source_url` as the stable tie breaker. Each row requires `headline`, `source_name`, a direct HTTPS `source_url` without credentials, query or fragment, and RFC 3339 `source_published_at`.
+`GET /api/v2/orbiter/headlines` returns `{"headlines":[]}` when disabled. Nonempty results include `has_briefs` for all matching stories before pagination, so the newsroom can determine its search eligibility in one request. The upstream reader supplies `headlines` in descending publication order with `source_url` as the stable tie breaker. Each row requires `headline`, `source_name`, a direct HTTPS `source_url` without credentials, query or fragment, and RFC 3339 `source_published_at`.
 
 Pass `?limit=12` for the first twelve rows and optionally `q` to filter by publisher or title before limiting. The response includes the matching `total` for nonempty results and a `publishers` count by source before applying the optional exact `publisher` filter. An open visible page revalidates every five seconds using HTTP validators. Expanding requests 24 more entries and replaces the visible window as a unit so that new arrivals, edits and removals cannot produce overlapping pages. Incomplete or oversized upstream responses (over 8 MiB) never replace a valid snapshot.
 

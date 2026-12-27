@@ -19,6 +19,10 @@ import (
 // The Gateway reads only Orbiter's public feed. Both routes share one snapshot.
 func registerOrbiterFeed(router *gin.Engine, limit gin.HandlerFunc) {
 	feed := &headlineFeed{endpoint: os.Getenv("ORBITER_HEADLINES_URL")}
+	if feed.endpoint != "" {
+		// Share one cold read with early visitors without blocking unrelated routes.
+		go feed.latest()
+	}
 	router.GET("/api/v2/orbiter/headlines", limit, feed.serve)
 	router.GET("/api/v2/orbiter/stories/:id", limit, feed.story)
 }
@@ -119,6 +123,7 @@ func (f *headlineFeed) serve(c *gin.Context) {
 	categories := make(map[string]int)
 	visible := make([]headline, 0, limit)
 	total := 0
+	hasBriefs := false
 	for _, item := range items {
 		if (indexOnly && !item.Substantive) || (query != "" && !strings.Contains(strings.ToLower(item.Title+" "+item.Publisher+" "+item.Category+" "+item.Author), query)) {
 			continue
@@ -134,17 +139,24 @@ func (f *headlineFeed) serve(c *gin.Context) {
 			continue
 		}
 		total++
+		hasBriefs = hasBriefs || item.Substantive
 		if len(visible) < limit {
 			visible = append(visible, item.card())
 		}
+	}
+	// Preserve the empty feed contract while reporting briefs beyond the first page.
+	var availability *bool
+	if total > 0 {
+		availability = &hasBriefs
 	}
 	// Revalidate the exact visible window, including edits at the same URL.
 	body, _ := json.Marshal(struct {
 		Headlines  []headline     `json:"headlines"`
 		Total      int            `json:"total,omitempty"`
+		HasBriefs  *bool          `json:"has_briefs,omitempty"`
 		Publishers map[string]int `json:"publishers,omitempty"`
 		Categories map[string]int `json:"categories,omitempty"`
-	}{visible, total, publishers, categories})
+	}{visible, total, availability, publishers, categories})
 	tag := fmt.Sprintf(`W/"%x"`, sha256.Sum256(body))
 	c.Header("Cache-Control", "private, no-cache, must-revalidate")
 	c.Header("ETag", tag)
