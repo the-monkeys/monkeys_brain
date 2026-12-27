@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	activitypb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_activity/pb"
 	blogpb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_blog/pb"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_event/pb"
 	grouppb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_group/pb"
@@ -26,6 +27,7 @@ import (
 )
 
 type AdminServiceClient struct {
+	Activity   activitypb.ActivityServiceClient
 	Moderation moderationpb.ModerationServiceClient
 	Client     userpb.UserServiceClient
 	Events     pb.EventServiceClient
@@ -64,7 +66,20 @@ func LocalNetworkMiddleware(log *zap.SugaredLogger) gin.HandlerFunc {
 // cannot pass by sending X-Forwarded-For: 127.0.0.1). If the peer is already
 // private (loopback or docker nginx), gin's ClientIP / forwarded header is used.
 func RequestIsLocal(c *gin.Context) bool {
-	return isLocalNetwork(requestIP(c))
+	if !isLocalNetwork(parseIPHost(c.Request.RemoteAddr)) || !isLocalNetwork(requestIP(c)) {
+		return false
+	}
+	// Reject a public hop even when a local proxy or a second header masks it.
+	for _, header := range []string{"X-Forwarded-For", "X-Real-IP"} {
+		for _, chain := range c.Request.Header.Values(header) {
+			for _, hop := range strings.Split(chain, ",") {
+				if !isLocalNetwork(net.ParseIP(strings.TrimSpace(hop))) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 func requestIP(c *gin.Context) net.IP {

@@ -217,7 +217,7 @@ func (db *ActivityDB) checkTrendingIndex(ctx context.Context) error {
 	}
 	var probe trendingResponse
 	if json.NewDecoder(res.Body).Decode(&probe) != nil || probe.Aggregations.Trending.Buckets == nil ||
-		validateHomepageTrendingSearch(probe.TimedOut, probe.Shards) != nil {
+		validateActivitySearch(probe.TimedOut, probe.Shards) != nil {
 		return errRecovering
 	}
 	return nil
@@ -1841,7 +1841,7 @@ func (db *ActivityDB) GetTrendingBlogs(ctx context.Context, req *pb.GetTrendingB
 		return nil, err
 	}
 	if homepagePolicy {
-		if err := validateHomepageTrendingSearch(searchRes.TimedOut, searchRes.Shards); err != nil {
+		if err := validateActivitySearch(searchRes.TimedOut, searchRes.Shards); err != nil {
 			return nil, err
 		}
 	}
@@ -2137,7 +2137,8 @@ func (db *ActivityDB) performSearch(ctx context.Context, index string, query map
 		return nil, err
 	}
 	if res.IsError() {
-		return nil, fmt.Errorf("search error: %s", res.String())
+		defer res.Body.Close()
+		return nil, fmt.Errorf("search error: %s", res.Status())
 	}
 	return res, nil
 }

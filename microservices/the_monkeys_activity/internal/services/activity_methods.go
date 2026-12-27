@@ -199,6 +199,19 @@ func (s *ActivityServiceServer) GetContentAnalytics(ctx context.Context, req *pb
 		"content_type", req.GetContentType(),
 	)
 
+	if req.GetContentType() == "staff_article_activity" {
+		data, err := s.db.StaffActivity(ctx, req.GetTimeRange())
+		if err != nil {
+			s.logger.Errorw("staff article activity unavailable", "error", err)
+			return &pb.GetContentAnalyticsResponse{StatusCode: 503}, nil
+		}
+		summary, err := structpb.NewStruct(data)
+		if err != nil {
+			return nil, err
+		}
+		return &pb.GetContentAnalyticsResponse{StatusCode: 200, AnalyticsSummary: summary}, nil
+	}
+
 	if req.GetContentType() == "blog" && req.GetContentId() != "" {
 		analytics, err := s.db.GetBlogAnalytics(ctx, req.GetContentId(), req.GetTimeRange())
 		if err != nil {

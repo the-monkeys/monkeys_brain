@@ -5,6 +5,7 @@ import "github.com/the-monkeys/the_monkeys/constants"
 
 const (
 	Access                = "staff.access"
+	ActivityRead          = "activity.read"
 	OverviewRead          = "overview.read"
 	UsersRead             = "users.read"
 	UsersManage           = "users.manage"
@@ -26,7 +27,7 @@ const (
 )
 
 var rolePermissions = map[string][]string{
-	constants.RoleAdmin:     {ModerationNSFW, Access, OverviewRead, UsersRead, UsersManage, UsersDelete, PostsRead, PostsManage, EventsRead, EventsManage, GroupsRead, GroupsManage, VerificationRead, VerificationReview, VerificationDocuments, ModerationManage, PaymentsRead, PaymentsManage, OrphansRead},
+	constants.RoleAdmin:     {ModerationNSFW, Access, OverviewRead, ActivityRead, UsersRead, UsersManage, UsersDelete, PostsRead, PostsManage, EventsRead, EventsManage, GroupsRead, GroupsManage, VerificationRead, VerificationReview, VerificationDocuments, ModerationManage, PaymentsRead, PaymentsManage, OrphansRead},
 	constants.RoleSupport:   {ModerationNSFW, Access, OverviewRead, VerificationRead, VerificationReview, VerificationDocuments},
 	constants.RoleCommunity: {ModerationNSFW, Access, OverviewRead, UsersRead, UsersDelete, PostsRead, PostsManage, EventsRead, EventsManage, GroupsRead, GroupsManage, VerificationRead, VerificationReview, VerificationDocuments, ModerationManage},
 }

@@ -132,6 +132,7 @@ func main() {
 	blogClient.Groups = groupClient.Client
 	userClient.ACL = &blogacl.Checker{Blogs: blogClient.Client, Groups: groupClient.Client, Log: log}
 	adminClient := admin.RegisterAdminRouter(server.router, cfg, authClient, eventClient.Client, blogClient.Client, groupClient.Client, log)
+	adminClient.Activity = userClient.ActivityCli
 	adminClient.Moderation = policyClient
 	adminClient.RegisterModerationRoutes(server.router, authClient, contentPolicy, log)
 	systems.RegisterSystemRouter(server.router, cfg, log)

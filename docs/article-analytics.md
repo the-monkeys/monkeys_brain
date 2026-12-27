@@ -24,3 +24,13 @@ The browser choice is off by default. A user can enable it at /cookies. Article 
 Leave ACTIVITY_GEOIP_PIPELINE unset unless a tested, local Elasticsearch ingest pipeline is available on all ingest nodes. Use a locally provisioned city database and a geoip processor on network_prefix. Map country_name to country and city_name to city, suppress missing fields and remove temporary lookup data. Verify a masked public address, missing city and missing database with the simulate API before setting the pipeline name. A nonexistent named pipeline rejects opted-in public writes. No IP lookup service is called. Historical city data remains visible.
 
 References include [shard sizing](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/size-shards), [snapshot and restore](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore) and the [GeoIP processor](https://www.elastic.co/docs/reference/enrich-processor/geoip-processor).
+
+## Gateway readiness
+
+Route traffic after `GET /healthz` returns 200. The Gateway checks Blog and Activity on their existing gRPC channels. While either service initializes, the probe returns 503 with a retry interval. Stats requests also distinguish temporary dependency failures from missing articles. A 503 does not represent a zero count.
+
+## Staff reporting
+
+The private staff desk uses `GET /api/v1/admin/activity?range=7d`. Only the Admin role has `activity.read`. Keep all admin routes blocked on public ingress. Private proxies must forward the original client IP. The Gateway rejects nonlocal peers and public or malformed addresses in the forwarding chain.
+
+The query reads monthly activity indices and counts only receipt-backed events. Windows are rolling 24 hours, 7 days or 30 days. Buckets use UTC, so the first and last buckets may be partial. Reader counts estimate distinct monthly aliases and can count someone twice across a month boundary. Reading times use recorded durations only. Browser, operating system and device breakdowns cover optional diagnostics. The dashboard does not return raw events or reader identifiers.
