@@ -42,3 +42,12 @@ func TestClientInfoSingleCapture(t *testing.T) {
 		}
 	}
 }
+
+func TestArticleOmitsSameOriginReferrer(t *testing.T) {
+	for _, ref := range []string{"http://172.8.1.42/", "https://[2001:db8::1234]/", "https://monkeys.com.co/"} {
+		client := ClientInfo{Referrer: ref}
+		if client.Article(false).Referrer != "" || client.Article(true).Referrer != "" || client.Blog().Referrer != ref {
+			t.Fatal("referrer escaped the article boundary or changed legacy metadata")
+		}
+	}
+}

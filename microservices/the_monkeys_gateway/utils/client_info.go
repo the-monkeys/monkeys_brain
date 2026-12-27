@@ -1,7 +1,6 @@
 package utils
 
 import (
-	"net/url"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -157,9 +156,6 @@ func (c ClientInfo) Article(diagnostics bool) *blog.ClientInfo {
 		out.DeviceType, out.Os, out.Browser = analytics.Device(c.UserAgent)
 		out.ConnectionType, out.IpAddress = analytics.Network(c.IPAddress)
 		out.Platform = blog.Platform(blog.Platform_value[c.Platform])
-	}
-	if ref, err := url.Parse(c.Referrer); err == nil {
-		out.Referrer = ref.Hostname()
 	}
 	return out
 }

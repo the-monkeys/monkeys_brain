@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/the-monkeys/the_monkeys/common/analytics"
 	"net/http"
 	"os"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"github.com/elastic/go-elasticsearch/v8"
 	"github.com/elastic/go-elasticsearch/v8/esapi"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_activity/pb"
+	"github.com/the-monkeys/the_monkeys/common/analytics"
 	"github.com/the-monkeys/the_monkeys/config"
 	"go.uber.org/zap"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -563,8 +563,9 @@ func (db *ActivityDB) saveToRegularIndex(ctx context.Context, req *pb.TrackActiv
 		if scope, network := analytics.Network(clientInfo.GetIpAddress()); scope == "public" {
 			doc["network_prefix"] = network
 		}
-		doc["platform"] = clientInfo.GetPlatform().String()
-		doc["referrer"] = clientInfo.GetReferer()
+		if platform := clientInfo.GetPlatform(); platform != pb.Platform_PLATFORM_UNSPECIFIED && clientInfo.GetConnection() != "" {
+			doc["platform"] = platform.String()
+		}
 		delete(doc, "metadata")
 	} else if clientInfo != nil {
 		doc["client_info"] = map[string]interface{}{

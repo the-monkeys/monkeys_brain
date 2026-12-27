@@ -234,6 +234,11 @@ func (blog *BlogService) trackBlogActivity(accountId, action, resource, resource
 	}
 
 	if action == constants.READ_BLOG || action == "read_duration" {
+		// Article diagnostics are optional. Preserve an omitted platform instead
+		// of using the legacy user-agent fallback for other actions.
+		if clientInfo.Platform == pb.Platform_PLATFORM_UNSPECIFIED {
+			activityClientInfo.Platform = activitypb.Platform_PLATFORM_UNSPECIFIED
+		}
 		activityClientInfo.Os, activityClientInfo.OsVersion = analytics.SplitVersion(clientInfo.Os)
 		activityClientInfo.Browser, activityClientInfo.BrowserVersion = analytics.SplitVersion(clientInfo.Browser)
 	}

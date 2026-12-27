@@ -16,7 +16,7 @@ import (
 func TestReadRetriesStayInOneMonthlyDocument(t *testing.T) {
 	t.Setenv("ACTIVITY_GEOIP_PIPELINE", "")
 	written := 0
-	req := &pb.TrackActivityRequest{ResourceId: "a", Action: "read_blog", ClientInfo: &pb.ClientInfo{UserAgent: "never-store", IpAddress: "172.8.1.42", VisitorId: "alias"}}
+	req := &pb.TrackActivityRequest{ResourceId: "a", Action: "read_blog", ClientInfo: &pb.ClientInfo{UserAgent: "never-store", Referer: "172.8.1.42", Platform: pb.Platform_PLATFORM_WEB, VisitorId: "alias"}}
 	client, err := elasticsearch.NewClient(elasticsearch.Config{
 		Addresses: []string{"http://offline.invalid"}, DisableRetry: true, Transport: homepageActivityTransport(func(r *http.Request) (*http.Response, error) {
 			written++
@@ -31,7 +31,13 @@ func TestReadRetriesStayInOneMonthlyDocument(t *testing.T) {
 			if err = json.Unmarshal(data, &doc); err != nil {
 				t.Fatal(err)
 			}
-			if doc["network_prefix"] != "172.8.1.0" || doc["action"] != "read_blog" || strings.Contains(string(data), "never-store") || strings.Contains(string(data), "172.8.1.42") {
+			if written == 1 && (doc["network_prefix"] != nil || doc["platform"] != nil) {
+				t.Fatal("unexpected diagnostics without opt-in")
+			}
+			if written == 2 && (doc["network_prefix"] != "172.8.1.0" || doc["platform"] != "PLATFORM_WEB") {
+				t.Fatal("missing masked diagnostics")
+			}
+			if doc["referrer"] != nil || doc["action"] != "read_blog" || strings.Contains(string(data), "never-store") || strings.Contains(string(data), "172.8.1.42") {
 				t.Fatal("unexpected stored fields")
 			}
 			code := http.StatusCreated
@@ -49,6 +55,9 @@ func TestReadRetriesStayInOneMonthlyDocument(t *testing.T) {
 	}
 	req.SessionId = "r1-202612312330-" + strings.Repeat("a", 22)
 	for i := 0; i < 2; i++ {
+		if i == 1 {
+			req.ClientInfo.Connection, req.ClientInfo.IpAddress = "public", "172.8.1.42"
+		}
 		if id, err := db.SaveActivity(context.Background(), req); id == "" || err != nil {
 			t.Fatalf("attempt %d: %s %v", i, id, err)
 		}
