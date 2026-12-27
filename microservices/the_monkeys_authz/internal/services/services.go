@@ -13,6 +13,7 @@ import (
 
 	activitypb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_activity/pb"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_authz/pb"
+	"github.com/the-monkeys/the_monkeys/common/activity"
 	"github.com/the-monkeys/the_monkeys/config"
 	"github.com/the-monkeys/the_monkeys/constants"
 	"github.com/the-monkeys/the_monkeys/microservices/rabbitmq"
@@ -265,27 +266,6 @@ func (as *AuthzSvc) convertDeviceType(deviceType string) activitypb.DeviceType {
 	}
 }
 
-// Helper method to send activity tracking message to RabbitMQ
-func (as *AuthzSvc) sendActivityTrackingMessage(activityReq *activitypb.TrackActivityRequest) {
-	go func() {
-		// Create activity tracking message
-		activityMsg, err := json.Marshal(activityReq)
-		if err != nil {
-			as.logger.Errorf("failed to marshal activity tracking message: %v", err)
-			return
-		}
-
-		// Send to activity tracking queue via RabbitMQ
-		err = as.qConn.PublishMessage(as.config.RabbitMQ.Exchange, "activity.track", activityMsg)
-		if err != nil {
-			as.logger.Errorf("failed to publish activity tracking message: %v", err)
-			return
-		}
-
-		as.logger.Debugf("activity tracking message sent for user %s, action %s", activityReq.UserId, activityReq.Action)
-	}()
-}
-
 // Helper method to track auth activities with comprehensive client information
 func (as *AuthzSvc) trackAuthActivity(user *models.TheMonkeysUser, action string, req interface{}) {
 	// Extract comprehensive client information
@@ -368,7 +348,7 @@ func (as *AuthzSvc) trackAuthActivity(user *models.TheMonkeysUser, action string
 		clientInfo.TrustScore, clientInfo.BrowserEngine)
 
 	// Send activity tracking message
-	as.sendActivityTrackingMessage(activityReq)
+	activity.Send(as.qConn, as.config.RabbitMQ.Exchange, as.logger, activityReq)
 
 	// TODO: Send additional comprehensive tracking data to enhanced activity service
 	// This could include UTM parameters, browser fingerprinting, behavioral indicators, etc.

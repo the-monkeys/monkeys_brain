@@ -13,6 +13,7 @@ import (
 
 	activitypb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_activity/pb"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_blog/pb"
+	"github.com/the-monkeys/the_monkeys/common/activity"
 	"github.com/the-monkeys/the_monkeys/common/audience"
 	"github.com/the-monkeys/the_monkeys/config"
 	"github.com/the-monkeys/the_monkeys/constants"
@@ -470,34 +471,6 @@ func (blog *BlogService) detectPlatform(userAgent string, reqPlatform pb.Platfor
 	}
 }
 
-// Helper method to send activity tracking message to RabbitMQ
-func (blog *BlogService) sendActivityTrackingMessage(activityReq *activitypb.TrackActivityRequest) {
-	go func() {
-		// Create activity tracking message
-		activityMsg, err := json.Marshal(activityReq)
-		if err != nil {
-			blog.logger.Errorf("failed to marshal activity tracking message: %v", err)
-			return
-		}
-
-		// Send to activity tracking queue via RabbitMQ with a simple retry
-		maxRetries := 2
-		var lastErr error
-		for i := 0; i < maxRetries; i++ {
-			err = blog.qConn.PublishMessage(blog.config.RabbitMQ.Exchange, "activity.track", activityMsg)
-			if err == nil {
-				blog.logger.Debugf("activity tracking message sent for user %s, action %s (attempt %d)", activityReq.UserId, activityReq.Action, i+1)
-				return
-			}
-			lastErr = err
-			blog.logger.Warnf("failed to publish activity tracking message (attempt %d/%d): %v", i+1, maxRetries, err)
-			time.Sleep(time.Duration(i+1) * time.Second)
-		}
-
-		blog.logger.Errorf("failed to publish activity tracking message after %d attempts: %v", maxRetries, lastErr)
-	}()
-}
-
 // Helper method to track blog activities with comprehensive client information
 func (blog *BlogService) trackBlogActivity(accountId, action, resource, resourceId string, req interface{}) {
 	// Extract comprehensive client information
@@ -619,7 +592,7 @@ func (blog *BlogService) trackBlogActivity(accountId, action, resource, resource
 	}
 
 	// Send activity tracking message
-	blog.sendActivityTrackingMessage(activityReq)
+	activity.Send(blog.qConn, blog.config.RabbitMQ.Exchange, blog.logger, activityReq)
 }
 
 // Helper method to fetch comprehensive blog metadata for activity tracking

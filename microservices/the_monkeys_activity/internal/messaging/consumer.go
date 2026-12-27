@@ -11,6 +11,7 @@ import (
 
 	"github.com/streadway/amqp"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_activity/pb"
+	"github.com/the-monkeys/the_monkeys/common/activity"
 	"github.com/the-monkeys/the_monkeys/config"
 	"github.com/the-monkeys/the_monkeys/microservices/rabbitmq"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_activity/internal/database"
@@ -21,7 +22,7 @@ const (
 	// Queue name for activity tracking messages
 	ActivityTrackingQueue = "activity_tracking_queue"
 	// Routing key for activity tracking messages
-	ActivityTrackingRoutingKey = "activity.track"
+	ActivityTrackingRoutingKey = activity.RoutingKey
 )
 
 // ConsumeActivityMessages starts consuming activity tracking messages from RabbitMQ.
