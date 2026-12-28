@@ -81,6 +81,16 @@ WITH members AS (
   FROM totals JOIN members USING (id)
   WINDOW standings AS (ORDER BY days DESC,points DESC)
   ORDER BY days DESC,points DESC,username,id LIMIT $4
+), credited AS (
+  -- Bound comparison to the displayed members and five scored actions per day.
+  SELECT r.account_id,a.day,a.kind,a.item,a.first_at FROM ranked r JOIN actions a USING (id)
+  WHERE a.points=1 AND a.kind IN ('article_read','discussion_read','article_reply','discussion_reply')
+), matches AS (
+  SELECT a.account_id, b.account_id AS peer, count(DISTINCT (split_part(a.kind,'_',1),a.item)) AS items
+  FROM credited a JOIN credited b USING (day,kind,item)
+  WHERE a.account_id<>b.account_id AND b.first_at BETWEEN a.first_at - interval '90 seconds' AND a.first_at + interval '90 seconds'
+  GROUP BY a.account_id,b.account_id
+  HAVING count(DISTINCT (split_part(a.kind,'_',1),a.item)) >= 3
 )
 -- Only the selected ranked account can return details. Apply the cap before paging.
 SELECT total,place,tied,username,name,verified,days,points,articles,discussions,posts,replies,community,account_id,
@@ -96,5 +106,6 @@ SELECT total,place,tied,username,name,verified,days,points,articles,discussions,
     ) ORDER BY a.day DESC,a.first_at,a.kind,a.item)
     FROM (SELECT * FROM actions WHERE id=ranked.id
           ORDER BY day DESC,first_at,kind,item LIMIT $4 OFFSET $6) a
-  ) END AS entries
+  ) END AS entries,
+  (SELECT jsonb_object_agg(peer,items) FROM matches WHERE account_id=ranked.account_id) AS activity_matches
 FROM ranked ORDER BY place,username,id;

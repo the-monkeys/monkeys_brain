@@ -35,12 +35,11 @@ func (db *ActivityDB) ActiveReads(ctx context.Context, period, review string, no
 		{"account_id": term("account_id")}, {"kind": term("action")}, {"item": term("resource_id")},
 		{"day": obj{"date_histogram": obj{"field": "@timestamp", "calendar_interval": "1d", "time_zone": "+05:30", "format": "yyyy-MM-dd"}}},
 	}}
-	distinct := obj{"composite": composite}
+	// Compare only the first qualifying action, even for non-selected members.
+	metrics := obj{"first": obj{"min": obj{"field": "@timestamp"}}}
+	distinct := obj{"composite": composite, "aggs": metrics}
 	if review != "" {
-		distinct["aggs"] = obj{
-			"first":   obj{"min": obj{"field": "@timestamp"}},
-			"longest": obj{"max": obj{"field": "duration_ms"}},
-		}
+		metrics["longest"] = obj{"max": obj{"field": "duration_ms"}}
 	}
 	items := make([]any, 0)
 	for {
@@ -65,8 +64,8 @@ func (db *ActivityDB) ActiveReads(ctx context.Context, period, review string, no
 			if len(items) >= analytics.MaxActiveReads {
 				return nil, fmt.Errorf("activity review limit exceeded")
 			}
+			b.Key["first_ms"] = b.First.Value
 			if review != "" && b.Key["account_id"] == review {
-				b.Key["first_ms"] = b.First.Value
 				b.Key["longest_ms"] = b.Longest.Value
 				b.Key["occurrences"] = b.Count
 			}

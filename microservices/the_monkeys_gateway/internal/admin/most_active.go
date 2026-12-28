@@ -31,6 +31,13 @@ func (asc *AdminServiceClient) MostActive(c *gin.Context) {
 		}
 		fieldsExpected++
 	}
+	if q.Has("details") {
+		if account == "" || len(q["details"]) != 1 || q.Get("details") != "1" {
+			c.JSON(400, gin.H{"error": "Choose one ranked member for read details."})
+			return
+		}
+		fieldsExpected++
+	}
 	var offset int64
 	if q.Has("offset") {
 		n, parseErr := strconv.ParseInt(q.Get("offset"), 10, 32)
@@ -101,7 +108,15 @@ func (asc *AdminServiceClient) MostActive(c *gin.Context) {
 			return
 		}
 		asc.reviewTitles(ctx, report.Entries)
-		out["review"] = gin.H{"account_id": account, "offset": offset, "total": total, "entries": report.Entries}
+		review := gin.H{"account_id": account, "offset": offset, "total": total, "entries": report.Entries}
+		if q.Has("details") {
+			details := asc.reviewOpens(ctx, req, report.Entries)
+			review["details"] = details
+			if asc.logger != nil {
+				asc.logger.Infow("staff requested member read diagnostics", "actor", c.GetString("accountId"), "member", account, "offset", offset, "available", details != nil)
+			}
+		}
+		out["review"] = review
 	}
 	c.JSON(200, out)
 }

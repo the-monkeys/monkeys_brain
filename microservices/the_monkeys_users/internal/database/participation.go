@@ -27,10 +27,11 @@ func (uh *uDBHandler) AdminActiveUsers(ctx context.Context, req *pb.AdminActiveU
 		if r.GetAccountId() == "" || r.Item == "" || r.Day < first || r.Day > last || (r.Kind != analytics.Article.Duration && r.Kind != analytics.Discussion.Duration) {
 			return nil, invalid
 		}
-		if r.AccountId == req.ReviewAccount {
+		// Older Activity versions only supply times for the reviewed member.
+		if r.FirstMs != 0 || r.AccountId == req.ReviewAccount {
 			firstRead := time.UnixMilli(r.FirstMs)
 			if firstRead.Before(start) || !firstRead.Before(at) || firstRead.In(analytics.ActivityZone).Format(time.DateOnly) != r.Day ||
-				r.LongestMs < 10000 || r.LongestMs > 1800000 || r.Occurrences < 1 {
+				(r.AccountId == req.ReviewAccount && (r.LongestMs < 10000 || r.LongestMs > 1800000 || r.Occurrences < 1)) {
 				return nil, invalid
 			}
 		}
@@ -51,9 +52,14 @@ func (uh *uDBHandler) AdminActiveUsers(ctx context.Context, req *pb.AdminActiveU
 	res := &pb.AdminActiveUsersResp{}
 	for rows.Next() {
 		m := new(pb.AdminActiveMember)
-		var entries []byte
-		if err := rows.Scan(&res.Total, &m.Rank, &m.Tied, &m.Username, &m.Name, &m.EmailVerified, &m.Days, &m.Points, &m.ArticlesRead, &m.DiscussionsRead, &m.Posts, &m.Replies, &m.Community, &m.AccountId, &entries); err != nil {
+		var entries, matches []byte
+		if err := rows.Scan(&res.Total, &m.Rank, &m.Tied, &m.Username, &m.Name, &m.EmailVerified, &m.Days, &m.Points, &m.ArticlesRead, &m.DiscussionsRead, &m.Posts, &m.Replies, &m.Community, &m.AccountId, &entries, &matches); err != nil {
 			return nil, err
+		}
+		if len(matches) > 0 {
+			if err := json.Unmarshal(matches, &m.ActivityMatches); err != nil {
+				return nil, err
+			}
 		}
 		if len(entries) > 0 {
 			if req.ReviewAccount == "" || m.AccountId != req.ReviewAccount {

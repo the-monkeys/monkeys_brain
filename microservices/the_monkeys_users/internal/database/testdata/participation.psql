@@ -36,7 +36,7 @@ INSERT INTO event_attendees(event_id,user_id,status,attendance_status,checked_in
 
 PREPARE ranking(timestamptz,timestamptz,jsonb,int,text,int) AS :ranking
 ;
-CREATE TEMP TABLE actual(total,place,tied,username,name,verified,days,points,articles,discussions,posts,replies,community,account_id,entries)
+CREATE TEMP TABLE actual(total,place,tied,username,name,verified,days,points,articles,discussions,posts,replies,community,account_id,entries,activity_matches)
 AS EXECUTE ranking('2026-12-01 00:00+05:30','2026-12-23 00:00+05:30', '[
   {"account_id":"u1","day":"2026-12-01","kind":"read_duration","item":"b1"},
   {"account_id":"u1","day":"2026-12-01","kind":"read_duration","item":"b1"},
@@ -83,5 +83,20 @@ BEGIN
   IF NOT EXISTS (SELECT FROM later_page WHERE account_id='u2' AND jsonb_array_length(entries)=3)
      OR EXISTS (SELECT FROM later_page, jsonb_array_elements(entries) e WHERE e->>'points'<>'0')
   THEN RAISE EXCEPTION 'pagination reset the daily cap'; END IF;
+END $$;
+-- Same account pair, three different scored public items. The third
+-- member misses one window by 1ms. A suspended peer never enters the set.
+SELECT jsonb_agg(jsonb_build_object('account_id','u'||n,'day','2026-12-02','kind','read_duration',
+    'item','b'||i,'first_ms',1796193194000::bigint+i*100000+CASE WHEN n=3 THEN 90000 WHEN n=4 AND i=4 THEN -1 ELSE 0 END)) AS synced_reads
+    FROM unnest(ARRAY[1,3,4,7]) n CROSS JOIN generate_series(2,4) i \gset
+CREATE TEMP TABLE synced AS EXECUTE ranking('2026-12-01 00:00+05:30','2026-12-23 00:00+05:30',
+  :'synced_reads',25,'',0);
+DO $$
+BEGIN
+  IF (SELECT activity_matches FROM synced WHERE account_id='u3') IS DISTINCT FROM '{"u1":3}'::jsonb
+     OR (SELECT activity_matches FROM synced WHERE account_id='u1') IS DISTINCT FROM '{"u3":3,"u4":3}'::jsonb
+     OR EXISTS (SELECT FROM synced WHERE entries IS NOT NULL)
+     OR EXISTS (SELECT FROM actual WHERE activity_matches IS NOT NULL)
+  THEN RAISE EXCEPTION 'incorrect review signals'; END IF;
 END $$;
 ROLLBACK;

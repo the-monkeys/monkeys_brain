@@ -177,3 +177,44 @@ func TestDiscussionReportsIsolateContent(t *testing.T) {
 		t.Fatal(opens, err)
 	}
 }
+
+func TestReviewOpens(t *testing.T) {
+	calls := 0
+	client, err := elasticsearch.NewClient(elasticsearch.Config{Addresses: []string{"http://offline.invalid"}, DisableRetry: true, Transport: homepageActivityTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		raw, _ := io.ReadAll(r.Body)
+		for _, want := range []string{"now-24h", `"account_id.keyword":"m"`, `"resource_id.keyword":["a","d"]`, "discussion_duration", "read_discussion", "read_blog", "read_duration"} {
+			if !strings.Contains(string(raw), want) {
+				t.Errorf("missing %s", want)
+			}
+		}
+		body := `{"timed_out":false,"_shards":{"failed":0},"hits":{"total":{"value":1},"hits":[{"_source":{"session_id":"d1-x","account_id":"m","action":"read_discussion","resource_id":"d"}}]}}`
+		if calls == 2 {
+			body = strings.Replace(body, `"value":1`, `"value":501`, 1)
+		}
+		if calls == 3 {
+			body = strings.Replace(body, `"m"`, `"other"`, 1)
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"X-Elastic-Product": []string{"Elasticsearch"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := (&ActivityDB{client: client}).ReadReport(analytics.Article)
+	ctx := context.Background()
+	if _, err = db.ReviewOpens(ctx, "", "a"); err == nil {
+		t.Fatal("empty account")
+	}
+	if _, err = db.ReviewOpens(ctx, "m", strings.Repeat("a,", 25)+"b"); err == nil {
+		t.Fatal("unbounded query")
+	}
+	data, err := db.ReviewOpens(ctx, "m", "a,d")
+	if err != nil || data["rows"].([]any)[0].(readAgg)["item"] != "d" {
+		t.Fatal("missing open", err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err = db.ReviewOpens(ctx, "m", "a,d"); err == nil {
+			t.Fatal("accepted partial or cross-member results")
+		}
+	}
+}

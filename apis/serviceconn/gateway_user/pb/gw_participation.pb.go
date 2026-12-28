@@ -365,6 +365,8 @@ type AdminActiveMember struct {
 	EmailVerified   bool                   `protobuf:"varint,11,opt,name=email_verified,json=emailVerified,proto3" json:"email_verified,omitempty"`
 	Tied            int32                  `protobuf:"varint,12,opt,name=tied,proto3" json:"tied,omitempty"`
 	AccountId       string                 `protobuf:"bytes,13,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	// Other ranked account ID to count of distinct synchronized items.
+	ActivityMatches map[string]int32 `protobuf:"bytes,14,rep,name=activity_matches,json=activityMatches,proto3" json:"activity_matches,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -490,6 +492,13 @@ func (x *AdminActiveMember) GetAccountId() string {
 	return ""
 }
 
+func (x *AdminActiveMember) GetActivityMatches() map[string]int32 {
+	if x != nil {
+		return x.ActivityMatches
+	}
+	return nil
+}
+
 var File_apis_serviceconn_gateway_user_pb_gw_participation_proto protoreflect.FileDescriptor
 
 const file_apis_serviceconn_gateway_user_pb_gw_participation_proto_rawDesc = "" +
@@ -524,7 +533,7 @@ const file_apis_serviceconn_gateway_user_pb_gw_participation_proto_rawDesc = "" 
 	"\x06points\x18\x06 \x01(\x05R\x06points\x12\x1d\n" +
 	"\n" +
 	"longest_ms\x18\a \x01(\x05R\tlongestMs\x12 \n" +
-	"\voccurrences\x18\b \x01(\x05R\voccurrences\"\xfb\x02\n" +
+	"\voccurrences\x18\b \x01(\x05R\voccurrences\"\x9c\x04\n" +
 	"\x11AdminActiveMember\x12\x12\n" +
 	"\x04rank\x18\x01 \x01(\x05R\x04rank\x12\x1a\n" +
 	"\busername\x18\x02 \x01(\tR\busername\x12\x12\n" +
@@ -540,7 +549,11 @@ const file_apis_serviceconn_gateway_user_pb_gw_participation_proto_rawDesc = "" 
 	"\x0eemail_verified\x18\v \x01(\bR\remailVerified\x12\x12\n" +
 	"\x04tied\x18\f \x01(\x05R\x04tied\x12\x1d\n" +
 	"\n" +
-	"account_id\x18\r \x01(\tR\taccountId2i\n" +
+	"account_id\x18\r \x01(\tR\taccountId\x12[\n" +
+	"\x10activity_matches\x18\x0e \x03(\v20.auth_svc.AdminActiveMember.ActivityMatchesEntryR\x0factivityMatches\x1aB\n" +
+	"\x14ActivityMatchesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x012i\n" +
 	"\x12StaffParticipation\x12S\n" +
 	"\x10AdminActiveUsers\x12\x1d.auth_svc.AdminActiveUsersReq\x1a\x1e.auth_svc.AdminActiveUsersResp\"\x00B$Z\"./apis/serviceconn/gateway_user/pbb\x06proto3"
 
@@ -556,25 +569,27 @@ func file_apis_serviceconn_gateway_user_pb_gw_participation_proto_rawDescGZIP() 
 	return file_apis_serviceconn_gateway_user_pb_gw_participation_proto_rawDescData
 }
 
-var file_apis_serviceconn_gateway_user_pb_gw_participation_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_apis_serviceconn_gateway_user_pb_gw_participation_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_apis_serviceconn_gateway_user_pb_gw_participation_proto_goTypes = []any{
 	(*AdminActiveUsersReq)(nil),  // 0: auth_svc.AdminActiveUsersReq
 	(*AdminEngagedRead)(nil),     // 1: auth_svc.AdminEngagedRead
 	(*AdminActiveUsersResp)(nil), // 2: auth_svc.AdminActiveUsersResp
 	(*AdminActivityEntry)(nil),   // 3: auth_svc.AdminActivityEntry
 	(*AdminActiveMember)(nil),    // 4: auth_svc.AdminActiveMember
+	nil,                          // 5: auth_svc.AdminActiveMember.ActivityMatchesEntry
 }
 var file_apis_serviceconn_gateway_user_pb_gw_participation_proto_depIdxs = []int32{
 	1, // 0: auth_svc.AdminActiveUsersReq.reads:type_name -> auth_svc.AdminEngagedRead
 	4, // 1: auth_svc.AdminActiveUsersResp.members:type_name -> auth_svc.AdminActiveMember
 	3, // 2: auth_svc.AdminActiveUsersResp.entries:type_name -> auth_svc.AdminActivityEntry
-	0, // 3: auth_svc.StaffParticipation.AdminActiveUsers:input_type -> auth_svc.AdminActiveUsersReq
-	2, // 4: auth_svc.StaffParticipation.AdminActiveUsers:output_type -> auth_svc.AdminActiveUsersResp
-	4, // [4:5] is the sub-list for method output_type
-	3, // [3:4] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	5, // 3: auth_svc.AdminActiveMember.activity_matches:type_name -> auth_svc.AdminActiveMember.ActivityMatchesEntry
+	0, // 4: auth_svc.StaffParticipation.AdminActiveUsers:input_type -> auth_svc.AdminActiveUsersReq
+	2, // 5: auth_svc.StaffParticipation.AdminActiveUsers:output_type -> auth_svc.AdminActiveUsersResp
+	5, // [5:6] is the sub-list for method output_type
+	4, // [4:5] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_apis_serviceconn_gateway_user_pb_gw_participation_proto_init() }
@@ -588,7 +603,7 @@ func file_apis_serviceconn_gateway_user_pb_gw_participation_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_apis_serviceconn_gateway_user_pb_gw_participation_proto_rawDesc), len(file_apis_serviceconn_gateway_user_pb_gw_participation_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

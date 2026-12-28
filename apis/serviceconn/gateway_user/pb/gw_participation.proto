@@ -55,4 +55,6 @@ message AdminActiveMember {
   bool email_verified = 11;
   int32 tied = 12;
   string account_id = 13;
+  // Other ranked account ID to count of distinct synchronized items.
+  map<string, int32> activity_matches = 14;
 }
