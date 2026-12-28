@@ -213,7 +213,7 @@ func (s *ActivityServiceServer) GetContentAnalytics(ctx context.Context, req *pb
 		var err error
 		switch req.GetContentType() {
 		case "staff_active_users":
-			data, err = s.db.ActiveReads(ctx, req.GetTimeRange(), time.Now())
+			data, err = s.db.ActiveReads(ctx, req.GetTimeRange(), req.GetAuthorId(), time.Now())
 		case "staff_referrals":
 			data, err = s.db.ReferralReport(ctx, req.GetTimeRange(), req.GetContentId(), req.GetAuthorId())
 		case "staff_article_opens", "staff_discussion_opens":

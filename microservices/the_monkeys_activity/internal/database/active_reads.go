@@ -10,7 +10,7 @@ import (
 
 // Page distinct daily reads, never a truncated top-N per shard. SQL checks
 // the current author, audience and user status before assigning any credit.
-func (db *ActivityDB) ActiveReads(ctx context.Context, period string, now time.Time) (readAgg, error) {
+func (db *ActivityDB) ActiveReads(ctx context.Context, period, review string, now time.Time) (readAgg, error) {
 	start, ok := analytics.PeriodStart(period, now)
 	if !ok {
 		return nil, fmt.Errorf("invalid calendar period")
@@ -35,15 +35,26 @@ func (db *ActivityDB) ActiveReads(ctx context.Context, period string, now time.T
 		{"account_id": term("account_id")}, {"kind": term("action")}, {"item": term("resource_id")},
 		{"day": obj{"date_histogram": obj{"field": "@timestamp", "calendar_interval": "1d", "time_zone": "+05:30", "format": "yyyy-MM-dd"}}},
 	}}
+	distinct := obj{"composite": composite}
+	if review != "" {
+		distinct["aggs"] = obj{
+			"first":   obj{"min": obj{"field": "@timestamp"}},
+			"longest": obj{"max": obj{"field": "duration_ms"}},
+		}
+	}
 	items := make([]any, 0)
 	for {
 		var result struct {
 			Distinct *struct {
 				After   obj `json:"after_key"`
-				Buckets []struct{ Key obj }
+				Buckets []struct {
+					Key            obj
+					Count          int `json:"doc_count"`
+					First, Longest struct{ Value float64 }
+				}
 			}
 		}
-		q := obj{"size": 0, "track_total_hits": false, "timeout": "4s", "query": filter, "aggs": obj{"distinct": obj{"composite": composite}}}
+		q := obj{"size": 0, "track_total_hits": false, "timeout": "4s", "query": filter, "aggs": obj{"distinct": distinct}}
 		if err := db.readAggregations(ctx, staffIndices, q, &result); err != nil {
 			return nil, err
 		}
@@ -53,6 +64,11 @@ func (db *ActivityDB) ActiveReads(ctx context.Context, period string, now time.T
 		for _, b := range result.Distinct.Buckets {
 			if len(items) >= analytics.MaxActiveReads {
 				return nil, fmt.Errorf("activity review limit exceeded")
+			}
+			if review != "" && b.Key["account_id"] == review {
+				b.Key["first_ms"] = b.First.Value
+				b.Key["longest_ms"] = b.Longest.Value
+				b.Key["occurrences"] = b.Count
 			}
 			items = append(items, b.Key)
 		}

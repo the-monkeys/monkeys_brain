@@ -9,21 +9,37 @@ service StaffParticipation {
   rpc AdminActiveUsers(AdminActiveUsersReq) returns (AdminActiveUsersResp) {}
 }
 
-// Internal-only projection. The gateway never sends individual activity to the desk.
+// Optional staff review is scoped to a single member in this ranking.
 message AdminActiveUsersReq {
   string period = 1;
   int64 as_of_ms = 2;
   repeated AdminEngagedRead reads = 3;
+  string review_account = 4;
+  int32 offset = 5;
 }
 message AdminEngagedRead {
   string account_id = 1;
   string item = 2;
   string kind = 3;
   string day = 4;
+  int64 first_ms = 5;
+  int32 longest_ms = 6;
+  int32 occurrences = 7;
 }
 message AdminActiveUsersResp {
   int32 total = 1;
   repeated AdminActiveMember members = 2;
+  repeated AdminActivityEntry entries = 3;
+}
+message AdminActivityEntry {
+  string day = 1;
+  string clock = 2;
+  string kind = 3;
+  string item = 4;
+  string title = 5;
+  int32 points = 6;
+  int32 longest_ms = 7;
+  int32 occurrences = 8;
 }
 message AdminActiveMember {
   int32 rank = 1;
@@ -38,4 +54,5 @@ message AdminActiveMember {
   int32 community = 10;
   bool email_verified = 11;
   int32 tied = 12;
+  string account_id = 13;
 }

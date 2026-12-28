@@ -2,6 +2,9 @@ package admin
 
 import (
 	"context"
+	blog "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_blog/pb"
+	"google.golang.org/protobuf/types/known/anypb"
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -37,6 +40,12 @@ func (s *rankingStub) AdminActiveUsers(ctx context.Context, req *user.AdminActiv
 	if _, ok := ctx.Deadline(); !ok || req.Period != "week" || len(req.Reads) != 1 || req.Reads[0].AccountId != "private" || req.Reads[0].Item != "secret" {
 		panic("unexpected ranking request")
 	}
+	if req.ReviewAccount != "" {
+		return &user.AdminActiveUsersResp{
+			Total: 1, Members: []*user.AdminActiveMember{{AccountId: "member", ArticlesRead: 1, Replies: 1}},
+			Entries: []*user.AdminActivityEntry{{Item: "a1", Kind: "article_read", Points: 1}, {Item: "a1", Kind: "article_reply", Points: 1}},
+		}, nil
+	}
 	return &user.AdminActiveUsersResp{}, nil
 }
 
@@ -48,6 +57,10 @@ func TestMostActiveUsers(t *testing.T) {
 	}{
 		{"period=week", false, 200}, {"period=week", true, 503}, {"", false, 400}, {"period=all", false, 400},
 		{"period=week&period=today", false, 400}, {"period=week&user=a", false, 400},
+		{"period=week&account_id=", false, 400}, {"period=week&account_id=*&offset=1", false, 400},
+		{"period=week&account_id=a&account_id=b", false, 400}, {"period=week&offset=1", false, 400},
+		{"period=week&account_id=member&offset=-1", false, 400}, {"period=week&account_id=member&offset=10", false, 409},
+		{"period=week&account_id=unranked", false, 409},
 	} {
 		stub := &rankingStub{legacy: tc.legacy}
 		w := httptest.NewRecorder()
@@ -56,8 +69,42 @@ func TestMostActiveUsers(t *testing.T) {
 		(&AdminServiceClient{Activity: stub, Participation: stub}).MostActive(c)
 		body := w.Body.String()
 		if w.Code != tc.want || tc.want == 400 && stub.calls > 0 || w.Header().Get("Cache-Control") != "private, no-store" ||
-			strings.Contains(body, "secret") || strings.Contains(body, "private") || tc.want == 200 && !strings.Contains(body, `"members":[]`) {
+			strings.Contains(body, "secret") || strings.Contains(body, "a1") || strings.Contains(body, "private") || tc.want == 200 && !strings.Contains(body, `"members":[]`) {
 			t.Errorf("%+v got %d %s", tc, w.Code, body)
+		}
+	}
+}
+
+type titleStub struct{ blog.BlogServiceClient }
+type titleStream struct {
+	grpc.ServerStreamingClient[anypb.Any]
+	sent bool
+}
+
+func (titleStub) MetaGetBlogsByBlogIds(_ context.Context, in *blog.BlogListReq, _ ...grpc.CallOption) (grpc.ServerStreamingClient[anypb.Any], error) {
+	if len(in.BlogIds) != 1 || in.BlogIds[0] != "a1" || in.IsDraft {
+		panic("unexpected title lookup")
+	}
+	return &titleStream{}, nil
+}
+func (s *titleStream) Recv() (*anypb.Any, error) {
+	if s.sent {
+		return nil, io.EOF
+	}
+	s.sent = true
+	return &anypb.Any{Value: []byte(`{"blogs":[{"blog_id":"a1","title":"<b>Science</b> &amp; art","body":"private"}]}`)}, nil
+}
+
+func TestMemberReview(t *testing.T) {
+	for _, client := range []blog.BlogServiceClient{nil, titleStub{}} {
+		stub := &rankingStub{}
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("GET", "/api/v1/admin/activity/most-active?period=week&account_id=member", nil)
+		(&AdminServiceClient{Activity: stub, Participation: stub, Blogs: client}).MostActive(c)
+		body := w.Body.String()
+		if w.Code != 200 || !strings.Contains(body, `"review"`) || strings.Count(body, `"item":"a1"`) != 2 || strings.Contains(body, "private") || strings.Contains(body, "secret") || (client != nil && strings.Count(body, "Science") != 2) {
+			t.Fatalf("review: %d %s", w.Code, body)
 		}
 	}
 }

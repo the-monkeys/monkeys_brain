@@ -34,9 +34,9 @@ INSERT INTO events(id,organizer_id,created_at,visibility,status) VALUES (1,8,'20
 INSERT INTO event_attendees(event_id,user_id,status,attendance_status,checked_in_at) VALUES
  (1,4,'confirmed','checked_in','2026-12-03'),(1,5,'confirmed','registered',NULL);
 
-PREPARE ranking(timestamptz,timestamptz,jsonb,int) AS :ranking
+PREPARE ranking(timestamptz,timestamptz,jsonb,int,text,int) AS :ranking
 ;
-CREATE TEMP TABLE actual(total,place,tied,username,name,verified,days,points,articles,discussions,posts,replies,community)
+CREATE TEMP TABLE actual(total,place,tied,username,name,verified,days,points,articles,discussions,posts,replies,community,account_id,entries)
 AS EXECUTE ranking('2026-12-01 00:00+05:30','2026-12-23 00:00+05:30', '[
   {"account_id":"u1","day":"2026-12-01","kind":"read_duration","item":"b1"},
   {"account_id":"u1","day":"2026-12-01","kind":"read_duration","item":"b1"},
@@ -52,7 +52,7 @@ AS EXECUTE ranking('2026-12-01 00:00+05:30','2026-12-23 00:00+05:30', '[
   {"account_id":"u7","day":"2026-12-01","kind":"read_duration","item":"b1"},
   {"account_id":"u8","day":"2026-12-01","kind":"read_duration","item":"b1"},
   {"account_id":"u9","day":"2026-12-01","kind":"read_duration","item":"b1"}
-]',25);
+]',25,'u2',0);
 DO $$
 BEGIN
   IF (SELECT count(*) FROM actual) <> 4 OR EXISTS (
@@ -60,7 +60,28 @@ BEGIN
            (4,2,1,'member2','',false,1,5,0,0,8,0,0),
            (4,3,2,'member3','',false,1,1,0,0,0,1,0),
            (4,3,2,'member4','',false,1,1,0,0,0,0,1)
-    EXCEPT SELECT * FROM actual
+    EXCEPT SELECT total,place,tied,username,name,verified,days,points,articles,discussions,posts,replies,community FROM actual
   ) THEN RAISE EXCEPTION 'unexpected activity ranking'; END IF;
+  IF EXISTS (SELECT 1 FROM actual WHERE account_id <> 'u2' AND entries IS NOT NULL)
+     OR (SELECT jsonb_array_length(entries) FROM actual WHERE account_id='u2') IS DISTINCT FROM 8
+     OR (SELECT count(*) FROM actual, jsonb_array_elements(entries) e WHERE e->>'points' = '0') <> 3
+     OR (SELECT sum((e->>'points')::int) FROM actual, jsonb_array_elements(entries) e) <> 5
+  THEN RAISE EXCEPTION 'wrong account, incomplete activity or cap mismatch'; END IF;
+END $$;
+
+UPDATE discussion_posts SET body='A question about science' WHERE public_id='p1';
+CREATE TEMP TABLE review AS EXECUTE ranking('2026-12-01 00:00+05:30','2026-12-23 00:00+05:30',
+  '[{"account_id":"u1","day":"2026-12-02","kind":"discussion_duration","item":"p1",
+    "first_ms":1796193194000,"longest_ms":63000,"occurrences":2}]',25,'u1',0);
+CREATE TEMP TABLE later_page AS EXECUTE ranking('2026-12-01 00:00+05:30','2026-12-23 00:00+05:30','[]',25,'u2',5);
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT FROM review WHERE account_id='u1' AND points=1 AND entries @>
+    '[{"title":"A question about science","item":"p1","kind":"discussion_read","clock":"12:03",
+       "points":1,"longest_ms":63000,"occurrences":2}]'::jsonb)
+  THEN RAISE EXCEPTION 'missing timed discussion evidence'; END IF;
+  IF NOT EXISTS (SELECT FROM later_page WHERE account_id='u2' AND jsonb_array_length(entries)=3)
+     OR EXISTS (SELECT FROM later_page, jsonb_array_elements(entries) e WHERE e->>'points'<>'0')
+  THEN RAISE EXCEPTION 'pagination reset the daily cap'; END IF;
 END $$;
 ROLLBACK;
