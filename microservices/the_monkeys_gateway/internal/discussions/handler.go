@@ -22,10 +22,11 @@ type fileBody struct {
 }
 
 type createBody struct {
-	PollOptions []string   `json:"poll_options"`
-	Body        string     `json:"body"`
-	Audience    string     `json:"audience"`
-	Files       []fileBody `json:"files"`
+	PollOptions  []string   `json:"poll_options"`
+	PollMultiple bool       `json:"poll_multiple"`
+	Body         string     `json:"body"`
+	Audience     string     `json:"audience"`
+	Files        []fileBody `json:"files"`
 }
 
 type replyBody struct {
@@ -60,12 +61,13 @@ func (c *Client) create(ctx *gin.Context, slug string) {
 		create = c.svc.CreatePoll
 	}
 	res, err := create(ctx, &pb.CreateDiscussionReq{
-		PollOptions: body.PollOptions,
-		AccountId:   accountID(ctx),
-		GroupSlug:   slug,
-		Body:        body.Body,
-		Audience:    body.Audience,
-		Files:       files,
+		PollOptions:  body.PollOptions,
+		PollMultiple: body.PollMultiple,
+		AccountId:    accountID(ctx),
+		GroupSlug:    slug,
+		Body:         body.Body,
+		Audience:     body.Audience,
+		Files:        files,
 	})
 	if c.fail(ctx, err, "create discussion") {
 		return
@@ -208,15 +210,16 @@ func (c *Client) VoteDiscussion(ctx *gin.Context) {
 	ctx.Header("Cache-Control", "private, no-store")
 	ctx.Request.Body = http.MaxBytesReader(ctx.Writer, ctx.Request.Body, 256)
 	var input struct {
-		Position int32 `json:"position"`
+		Position  int32   `json:"position"`
+		Positions []int32 `json:"positions"`
 	}
-	if ctx.ShouldBindJSON(&input) != nil || input.Position < 1 || input.Position > 6 {
+	if ctx.ShouldBindJSON(&input) != nil || (input.Position != 0 && len(input.Positions) > 0) || (input.Position == 0 && len(input.Positions) == 0) || input.Position < 0 || input.Position > 6 || len(input.Positions) > 6 {
 		ctx.JSON(400, gin.H{"error": "Choose an available option."})
 		return
 	}
-	res, err := c.svc.VoteDiscussion(ctx, &pb.VoteDiscussionReq{AccountId: accountID(ctx), PublicId: ctx.Param("id"), Position: input.Position})
+	res, err := c.svc.VoteDiscussion(ctx, &pb.VoteDiscussionReq{AccountId: accountID(ctx), PublicId: ctx.Param("id"), Position: input.Position, Positions: input.Positions})
 	if c.fail(ctx, err, "vote on discussion") {
 		return
 	}
-	ctx.JSON(http.StatusOK, gin.H{"poll": res.GetDiscussion().GetPoll()})
+	ctx.JSON(http.StatusOK, gin.H{"poll": res.GetDiscussion().GetPoll(), "poll_voters": res.GetDiscussion().GetPollVoters()})
 }

@@ -239,6 +239,7 @@ type VoteDiscussionReq struct {
 	AccountId     string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
 	PublicId      string                 `protobuf:"bytes,2,opt,name=public_id,json=publicId,proto3" json:"public_id,omitempty"`
 	Position      int32                  `protobuf:"varint,3,opt,name=position,proto3" json:"position,omitempty"`
+	Positions     []int32                `protobuf:"varint,4,rep,packed,name=positions,proto3" json:"positions,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -294,6 +295,13 @@ func (x *VoteDiscussionReq) GetPosition() int32 {
 	return 0
 }
 
+func (x *VoteDiscussionReq) GetPositions() []int32 {
+	if x != nil {
+		return x.Positions
+	}
+	return nil
+}
+
 type Discussion struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	PublicId       string                 `protobuf:"bytes,1,opt,name=public_id,json=publicId,proto3" json:"public_id,omitempty"`
@@ -311,6 +319,8 @@ type Discussion struct {
 	Replies        []*DiscussionReply     `protobuf:"bytes,13,rep,name=replies,proto3" json:"replies,omitempty"`
 	Audience       string                 `protobuf:"bytes,14,opt,name=audience,proto3" json:"audience,omitempty"`
 	Poll           []*PollOption          `protobuf:"bytes,15,rep,name=poll,proto3" json:"poll,omitempty"`
+	PollMultiple   bool                   `protobuf:"varint,16,opt,name=poll_multiple,json=pollMultiple,proto3" json:"poll_multiple,omitempty"`
+	PollVoters     int32                  `protobuf:"varint,17,opt,name=poll_voters,json=pollVoters,proto3" json:"poll_voters,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -450,6 +460,20 @@ func (x *Discussion) GetPoll() []*PollOption {
 	return nil
 }
 
+func (x *Discussion) GetPollMultiple() bool {
+	if x != nil {
+		return x.PollMultiple
+	}
+	return false
+}
+
+func (x *Discussion) GetPollVoters() int32 {
+	if x != nil {
+		return x.PollVoters
+	}
+	return 0
+}
+
 type CreateDiscussionReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	AccountId     string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
@@ -458,6 +482,7 @@ type CreateDiscussionReq struct {
 	Files         []*DiscussionFile      `protobuf:"bytes,4,rep,name=files,proto3" json:"files,omitempty"`
 	Audience      string                 `protobuf:"bytes,5,opt,name=audience,proto3" json:"audience,omitempty"`
 	PollOptions   []string               `protobuf:"bytes,6,rep,name=poll_options,json=pollOptions,proto3" json:"poll_options,omitempty"`
+	PollMultiple  bool                   `protobuf:"varint,7,opt,name=poll_multiple,json=pollMultiple,proto3" json:"poll_multiple,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -532,6 +557,13 @@ func (x *CreateDiscussionReq) GetPollOptions() []string {
 		return x.PollOptions
 	}
 	return nil
+}
+
+func (x *CreateDiscussionReq) GetPollMultiple() bool {
+	if x != nil {
+		return x.PollMultiple
+	}
+	return false
 }
 
 type DiscussionResp struct {
@@ -1089,12 +1121,13 @@ const file_apis_serviceconn_gateway_discussion_pb_gw_discussion_proto_rawDesc = 
 	"\bposition\x18\x01 \x01(\x05R\bposition\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x14\n" +
 	"\x05votes\x18\x03 \x01(\x05R\x05votes\x12\x1a\n" +
-	"\bselected\x18\x04 \x01(\bR\bselected\"k\n" +
+	"\bselected\x18\x04 \x01(\bR\bselected\"\x89\x01\n" +
 	"\x11VoteDiscussionReq\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1b\n" +
 	"\tpublic_id\x18\x02 \x01(\tR\bpublicId\x12\x1a\n" +
-	"\bposition\x18\x03 \x01(\x05R\bposition\"\xcb\x04\n" +
+	"\bposition\x18\x03 \x01(\x05R\bposition\x12\x1c\n" +
+	"\tpositions\x18\x04 \x03(\x05R\tpositions\"\x91\x05\n" +
 	"\n" +
 	"Discussion\x12\x1b\n" +
 	"\tpublic_id\x18\x01 \x01(\tR\bpublicId\x12\x12\n" +
@@ -1117,7 +1150,10 @@ const file_apis_serviceconn_gateway_discussion_pb_gw_discussion_proto_rawDesc = 
 	"\x05files\x18\f \x03(\v2\x1e.discussion_svc.DiscussionFileR\x05files\x129\n" +
 	"\areplies\x18\r \x03(\v2\x1f.discussion_svc.DiscussionReplyR\areplies\x12\x1a\n" +
 	"\baudience\x18\x0e \x01(\tR\baudience\x12.\n" +
-	"\x04poll\x18\x0f \x03(\v2\x1a.discussion_svc.PollOptionR\x04poll\"\xdc\x01\n" +
+	"\x04poll\x18\x0f \x03(\v2\x1a.discussion_svc.PollOptionR\x04poll\x12#\n" +
+	"\rpoll_multiple\x18\x10 \x01(\bR\fpollMultiple\x12\x1f\n" +
+	"\vpoll_voters\x18\x11 \x01(\x05R\n" +
+	"pollVoters\"\x81\x02\n" +
 	"\x13CreateDiscussionReq\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1d\n" +
@@ -1126,7 +1162,8 @@ const file_apis_serviceconn_gateway_discussion_pb_gw_discussion_proto_rawDesc = 
 	"\x04body\x18\x03 \x01(\tR\x04body\x124\n" +
 	"\x05files\x18\x04 \x03(\v2\x1e.discussion_svc.DiscussionFileR\x05files\x12\x1a\n" +
 	"\baudience\x18\x05 \x01(\tR\baudience\x12!\n" +
-	"\fpoll_options\x18\x06 \x03(\tR\vpollOptions\"L\n" +
+	"\fpoll_options\x18\x06 \x03(\tR\vpollOptions\x12#\n" +
+	"\rpoll_multiple\x18\a \x01(\bR\fpollMultiple\"L\n" +
 	"\x0eDiscussionResp\x12:\n" +
 	"\n" +
 	"discussion\x18\x01 \x01(\v2\x1a.discussion_svc.DiscussionR\n" +

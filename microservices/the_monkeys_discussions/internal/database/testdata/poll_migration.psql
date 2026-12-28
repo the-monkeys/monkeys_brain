@@ -31,6 +31,24 @@ BEGIN
   EXCEPTION WHEN foreign_key_violation THEN NULL;
   END;
 END $$;
+\ir ../../../../../schema/000029_discussion_poll_choices.up.sql
+DO $$
+BEGIN
+  IF (SELECT poll_multiple FROM discussion_posts WHERE id=1) IS DISTINCT FROM false OR
+     (SELECT position FROM discussion_poll_votes WHERE post_id=1 AND user_id=1) IS DISTINCT FROM 2
+    THEN RAISE EXCEPTION 'legacy poll changed'; END IF;
+END $$;
+INSERT INTO discussion_posts VALUES (2,true);
+INSERT INTO discussion_poll_options VALUES (2,1,'A'),(2,2,'B');
+INSERT INTO discussion_poll_votes VALUES (2,1,1);
+INSERT INTO discussion_poll_extra_choices VALUES (2,1,2);
+DELETE FROM discussion_posts WHERE id=2;
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM discussion_poll_extra_choices)
+    THEN RAISE EXCEPTION 'unowned extra choice'; END IF;
+END $$;
+\ir ../../../../../schema/000029_discussion_poll_choices.down.sql
 \ir ../../../../../schema/000028_discussion_polls.down.sql
 \ir ../../../../../schema/000027_reserved.down.sql
 DO $$

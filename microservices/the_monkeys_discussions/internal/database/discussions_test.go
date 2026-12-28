@@ -46,10 +46,10 @@ func postSelectRows(when time.Time, slug, visibility, postAudience string, self,
 	return sqlmock.NewRows([]string{
 		"public_id", "body", "status", "reply_count", "like_count", "created_at", "edited_until",
 		"username", "gone", "slug", "visibility", "group_status", "self", "staff", "member", "liked", "files",
-		"audience", "group_name", "has_poll",
+		"audience", "group_name", "has_poll", "poll_multiple",
 	}).AddRow("post1", "hello", "visible", int32(2), int32(0), when, when,
 		"ada", false, slug, visibility, "published", self, false, member, false, []byte("[]"),
-		postAudience, "Tea", false)
+		postAudience, "Tea", false, false)
 }
 
 func TestReplyToADeepReplyIsSaved(t *testing.T) {

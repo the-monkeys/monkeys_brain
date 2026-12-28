@@ -30,7 +30,7 @@ func NewDiscussionService(db database.DiscussionDB) *DiscussionService {
 }
 
 func (s *DiscussionService) CreateDiscussion(ctx context.Context, req *pb.CreateDiscussionReq) (*pb.DiscussionResp, error) {
-	if len(req.GetPollOptions()) != 0 {
+	if len(req.GetPollOptions()) != 0 || req.GetPollMultiple() {
 		return nil, status.Error(codes.InvalidArgument, "use CreatePoll")
 	}
 	return s.create(ctx, req)
@@ -43,12 +43,13 @@ func (s *DiscussionService) CreatePoll(ctx context.Context, req *pb.CreateDiscus
 }
 func (s *DiscussionService) create(ctx context.Context, req *pb.CreateDiscussionReq) (*pb.DiscussionResp, error) {
 	post, err := s.db.CreateDiscussion(ctx, discussions.CreateInput{
-		PollOptions: req.GetPollOptions(),
-		AccountID:   req.GetAccountId(),
-		GroupSlug:   req.GetGroupSlug(),
-		Body:        req.GetBody(),
-		Audience:    req.GetAudience(),
-		Files:       filesFromProto(req.GetFiles()),
+		PollOptions:  req.GetPollOptions(),
+		PollMultiple: req.GetPollMultiple(),
+		AccountID:    req.GetAccountId(),
+		GroupSlug:    req.GetGroupSlug(),
+		Body:         req.GetBody(),
+		Audience:     req.GetAudience(),
+		Files:        filesFromProto(req.GetFiles()),
 	})
 	if err != nil {
 		return nil, err
@@ -164,6 +165,8 @@ func discussionProto(p *discussions.Post) *pb.Discussion {
 	}
 	return &pb.Discussion{
 		Poll:           options,
+		PollMultiple:   p.PollMultiple,
+		PollVoters:     p.PollVoters,
 		PublicId:       p.PublicID,
 		Body:           p.Body,
 		Status:         p.Status,
@@ -202,7 +205,14 @@ func (s *DiscussionService) PublicDiscussionCatalog(ctx context.Context, req *pb
 	return &pb.PublicDiscussionCatalogResp{DiscussionIds: ids, NextCursor: next}, nil
 }
 func (s *DiscussionService) VoteDiscussion(ctx context.Context, req *pb.VoteDiscussionReq) (*pb.DiscussionResp, error) {
-	post, err := s.db.VoteDiscussion(ctx, req.GetAccountId(), req.GetPublicId(), req.GetPosition())
+	positions := req.GetPositions()
+	if req.GetPosition() != 0 {
+		if len(positions) > 0 {
+			return nil, status.Error(codes.InvalidArgument, "Send one ballot.")
+		}
+		positions = []int32{req.GetPosition()}
+	}
+	post, err := s.db.VoteDiscussion(ctx, req.GetAccountId(), req.GetPublicId(), positions)
 	if err != nil {
 		return nil, err
 	}

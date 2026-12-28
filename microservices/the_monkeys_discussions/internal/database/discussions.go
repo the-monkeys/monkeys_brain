@@ -128,7 +128,7 @@ func (db *discussionDB) CreateDiscussion(ctx context.Context, in discussions.Cre
 			}
 			groupID = st.id
 		}
-		publicID, err := insertDiscussionPost(ctx, tx, authorID, groupID, body, postAudience, in.Files)
+		publicID, err := insertDiscussionPost(ctx, tx, authorID, groupID, body, postAudience, in.Files, in.PollMultiple && len(options) > 0)
 		if err != nil {
 			return err
 		}
@@ -152,7 +152,7 @@ func (db *discussionDB) CreateDiscussion(ctx context.Context, in discussions.Cre
 	return post, err
 }
 
-func insertDiscussionPost(ctx context.Context, tx *sql.Tx, authorID int64, groupID any, body, postAudience string, files []discussions.File) (string, error) {
+func insertDiscussionPost(ctx context.Context, tx *sql.Tx, authorID int64, groupID any, body, postAudience string, files []discussions.File, multiple bool) (string, error) {
 	var publicID string
 	var err error
 	for attempt := 0; attempt < 2; attempt++ {
@@ -162,9 +162,9 @@ func insertDiscussionPost(ctx context.Context, tx *sql.Tx, authorID int64, group
 		}
 		var id int64
 		err = tx.QueryRowContext(ctx, `
-			INSERT INTO discussion_posts (public_id, author_id, group_id, body, audience, edited_until)
-			VALUES ($1, $2, $3, $4, $5, NOW() + INTERVAL '15 minutes')
-			RETURNING id`, publicID, authorID, groupID, body, postAudience).Scan(&id)
+			INSERT INTO discussion_posts (public_id, author_id, group_id, body, audience, poll_multiple, edited_until)
+			VALUES ($1, $2, $3, $4, $5, $6, NOW() + INTERVAL '15 minutes')
+			RETURNING id`, publicID, authorID, groupID, body, postAudience, multiple).Scan(&id)
 		if err == nil {
 			for i, f := range files {
 				if _, err = tx.ExecContext(ctx, `
@@ -578,7 +578,7 @@ SELECT p.public_id, p.body, p.status, p.reply_count, p.like_count,
        ), '[]'::json),
        p.audience,
        COALESCE(g.name, ''),
-       EXISTS (SELECT 1 FROM discussion_poll_options po WHERE po.post_id=p.id)
+       EXISTS (SELECT 1 FROM discussion_poll_options po WHERE po.post_id=p.id),p.poll_multiple
 FROM discussion_posts p
 LEFT JOIN user_account ua ON ua.id = p.author_id
 LEFT JOIN groups g ON g.id = p.group_id
@@ -619,7 +619,7 @@ func scanPosts(rows *sql.Rows, enforceRead bool) ([]*discussions.Post, error) {
 			&p.CreatedAt, &p.EditedUntil,
 			&p.AuthorUsername, &p.AuthorGone, &p.GroupSlug,
 			&visibility, &groupStatus, &authorSelf, &staff, &activeMember, &p.Liked, &rawFiles,
-			&storedAud, &p.GroupName, &p.HasPoll,
+			&storedAud, &p.GroupName, &p.HasPoll, &p.PollMultiple,
 		); err != nil {
 			return nil, status.Error(codes.Internal, "could not load the discussion")
 		}

@@ -35,6 +35,7 @@ message VoteDiscussionReq {
     string account_id = 1;
     string public_id = 2;
     int32 position = 3;
+    repeated int32 positions = 4;
 }
 
 message Discussion {
@@ -53,6 +54,8 @@ message Discussion {
     repeated DiscussionReply replies = 13;
     string audience = 14;
     repeated PollOption poll = 15;
+    bool poll_multiple = 16;
+    int32 poll_voters = 17;
 }
 
 message CreateDiscussionReq {
@@ -62,6 +65,7 @@ message CreateDiscussionReq {
     repeated DiscussionFile files = 4;
     string audience = 5;
     repeated string poll_options = 6;
+    bool poll_multiple = 7;
 }
 
 message DiscussionResp {
