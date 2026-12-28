@@ -1,0 +1,17 @@
+{
+  "description": "Optional city and country for a masked public article network",
+  "version": 1,
+  "processors": [
+    { "geoip": {
+      "field": "network_prefix",
+      "target_field": "article_geo",
+      "database_file": "GeoLite2-City.mmdb",
+      "properties": ["city_name", "country_name"],
+      "ignore_missing": true,
+      "ignore_failure": true
+    } },
+    { "rename": { "field": "article_geo.country_name", "target_field": "country", "ignore_missing": true, "ignore_failure": true } },
+    { "rename": { "field": "article_geo.city_name", "target_field": "city", "ignore_missing": true, "ignore_failure": true } },
+    { "remove": { "field": "article_geo", "ignore_missing": true, "ignore_failure": true } }
+  ]
+}

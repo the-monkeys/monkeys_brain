@@ -704,6 +704,23 @@ func (db *ActivityDB) saveToRegularIndex(ctx context.Context, req *pb.TrackActiv
 	if err != nil {
 		return "", fmt.Errorf("failed to index document: %w", err)
 	}
+	// A removed optional pipeline must not drop a verified open. Retry only
+	// this specific rejection with the same create-only ID and masked body.
+	if create, ok := write.(esapi.IndexRequest); ok && create.Pipeline != "" && res.StatusCode == http.StatusBadRequest {
+		var problem struct{ Error struct{ Type, Reason string } }
+		err := json.NewDecoder(res.Body).Decode(&problem)
+		res.Body.Close()
+		if err != nil || problem.Error.Type != "illegal_argument_exception" ||
+			problem.Error.Reason != "pipeline with id ["+create.Pipeline+"] does not exist" {
+			return "", fmt.Errorf("article indexing rejected: HTTP 400")
+		}
+		db.logger.Warn("article GeoIP pipeline missing, saving without enrichment")
+		create.Pipeline, create.Body = "", bytes.NewReader(data)
+		res, err = create.Do(ctx, db.client)
+		if err != nil {
+			return "", fmt.Errorf("failed to index without GeoIP: %w", err)
+		}
+	}
 	defer res.Body.Close()
 	if reading && !duration && res.StatusCode == http.StatusConflict {
 		return activityID, nil

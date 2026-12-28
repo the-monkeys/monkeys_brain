@@ -68,6 +68,45 @@ func TestReadRetriesStayInOneMonthlyDocument(t *testing.T) {
 	}
 }
 
+func TestGeoPipelineFallback(t *testing.T) {
+	t.Setenv("ACTIVITY_GEOIP_PIPELINE", "local-geo")
+	for _, tc := range []struct {
+		status int
+		body   string
+		retry  bool
+	}{
+		{400, `{"error":{"type":"illegal_argument_exception","reason":"pipeline with id [local-geo] does not exist"}}`, true},
+		{400, `{"error":{"type":"mapper_parsing_exception","reason":"invalid field"}}`, false},
+		{403, `{"error":{"type":"security_exception"}}`, false},
+	} {
+		calls := 0
+		var original string
+		db := articleTestDB(t, func(r *http.Request) (int, string) {
+			calls++
+			raw, _ := io.ReadAll(r.Body)
+			if r.URL.Query().Get("op_type") != "create" || strings.Contains(string(raw), "81.2.69.27") {
+				t.Fatal("invalid receipt write")
+			}
+			if calls == 1 {
+				if r.URL.Query().Get("pipeline") != "local-geo" {
+					t.Fatal("no lookup")
+				}
+				original = string(raw) + r.URL.Path
+				return tc.status, tc.body
+			}
+			if r.URL.Query().Get("pipeline") != "" || original != string(raw)+r.URL.Path {
+				t.Fatal("unsafe fallback")
+			}
+			return 409, "{}"
+		})
+		req := &pb.TrackActivityRequest{Action: "read_blog", ResourceId: "a", SessionId: "r1-202612312330-" + strings.Repeat("a", 22), ClientInfo: &pb.ClientInfo{Connection: "public", IpAddress: "81.2.69.27"}}
+		_, err := db.SaveActivity(context.Background(), req)
+		if (err == nil) != tc.retry || (calls == 2) != tc.retry {
+			t.Fatalf("%d calls=%d err=%v", tc.status, calls, err)
+		}
+	}
+}
+
 func TestDurationUsesOneAtomicMaxUpdate(t *testing.T) {
 	req := &pb.TrackActivityRequest{ResourceId: "a", Action: "read_duration", SessionId: "r1-202612312330-" + strings.Repeat("b", 22), DurationMs: 3100}
 	client, err := elasticsearch.NewClient(elasticsearch.Config{

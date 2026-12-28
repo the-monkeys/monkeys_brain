@@ -29,11 +29,11 @@ func TestOnlyTrustedProxyMayForward(t *testing.T) {
 		t.Fatal("untrusted header or wrong expiry")
 	}
 	r.RemoteAddr = "10.0.0.1:443"
-	if store.address(r).String() != "2001:db8::8" {
+	if store.Address(r).String() != "2001:db8::8" {
 		t.Fatal("wrong forwarding boundary")
 	}
 	r.Header.Set("X-Forwarded-For", "invalid")
-	if store.address(r).IsValid() {
+	if store.Address(r).IsValid() {
 		t.Fatal("accepted invalid proxy chain")
 	}
 }

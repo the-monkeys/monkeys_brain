@@ -27,7 +27,19 @@ GET /api/v1/admin/activity/opens?article_id=abc&offset=0 requires the private ne
 
 The browser choice is off by default. A user can enable it at /cookies. Article diagnostics use reported device family and major OS and browser versions. The v2 consent also covers a broad referral category. The browser sends only a label, checked again by the Gateway and Activity. Existing v1 choices do not authorize this new category. A missing source is not direct traffic. Old reads cannot be backfilled. Network prefixes are shortened to IPv4 /24 or IPv6 /48. Missing, internal and loopback addresses do not identify cities. Network hints are untrusted, especially if a proxy passes through caller-supplied forwarding headers.
 
-Leave ACTIVITY_GEOIP_PIPELINE unset unless a tested, local Elasticsearch ingest pipeline is available on all ingest nodes. Use a locally provisioned city database and a geoip processor on network_prefix. Map country_name to country and city_name to city, suppress missing fields and remove temporary lookup data. Verify a masked public address, missing city and missing database with the simulate API before setting the pipeline name. A nonexistent named pipeline rejects opted-in public writes. No IP lookup service is called. Historical city data remains visible.
+## Local GeoIP
+
+Leave `ACTIVITY_GEOIP_PIPELINE` unset to disable enrichment. To enable it on a local rehearsal cluster, run the following from the backend root. Use a free pipeline name or verify that the existing definition matches before applying it.
+
+```sh
+curl -fsS -X PUT http://127.0.0.1:9200/_ingest/pipeline/monkeys-article-geo-v1 -H 'Content-Type: application/json' --data-binary @scripts/monkeys-article-geo-v1.json
+curl -fsS http://127.0.0.1:9200/_ingest/geoip/stats
+curl -fsS -X POST http://127.0.0.1:9200/_ingest/pipeline/monkeys-article-geo-v1/_simulate -H 'Content-Type: application/json' -d '{"docs":[{"_source":{"network_prefix":"81.2.69.0"}},{"_source":{"network_prefix":"10.0.0.0"}},{"_source":{}}]}'
+```
+
+Elasticsearch can download and refresh its databases when the GeoIP downloader is enabled and allowed outbound access. Wait for `GeoLite2-City.mmdb` on every ingest node. Confirm the public sample resolves and the private and empty samples have no location. Set `ACTIVITY_GEOIP_PIPELINE=monkeys-article-geo-v1` for Activity and recreate that service. To roll back, unset it and recreate Activity before removing the pipeline.
+
+Lookups run locally on masked public prefixes for new opted-in opens. Country and city are approximate and either may be absent. Missing or expired data leaves the open intact. If Elasticsearch explicitly rejects a missing pipeline, Activity retries the same create-only receipt once without enrichment. Monitor downloader failures, expired databases and Activity warnings. No historical reads are rewritten.
 
 ## Article stats
 

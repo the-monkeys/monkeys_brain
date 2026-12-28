@@ -37,15 +37,15 @@ func (s *Store) trusted(ip netip.Addr) bool {
 	return false
 }
 
-// Only trust a forwarding chain that terminates at a configured peer.
+// Address uses the same trusted peer boundary for aggregate and staff diagnostics.
 // Walk right to left so a supplied prefix cannot impersonate another reader.
-func (s *Store) address(r *http.Request) netip.Addr {
+func (s *Store) Address(r *http.Request) netip.Addr {
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
 		return netip.Addr{}
 	}
 	ip := peer.Addr().Unmap()
-	if !s.trusted(ip) {
+	if s == nil || !s.trusted(ip) {
 		return ip
 	}
 	chain := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
@@ -63,7 +63,7 @@ func (s *Store) Record(r *http.Request, session string) error {
 	if s == nil || s.cache == nil || session == "" {
 		return nil
 	}
-	addr := s.address(r)
+	addr := s.Address(r)
 	if !addr.IsValid() {
 		return nil
 	}

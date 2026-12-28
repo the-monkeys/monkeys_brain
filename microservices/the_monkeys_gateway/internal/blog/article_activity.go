@@ -94,8 +94,12 @@ func (asc *BlogServiceClient) validateRead(ctx *gin.Context, id string, input re
 	// The same article and reader share one ID within a fixed half hour,
 	// including requests retried by the queue or sent from parallel tabs.
 	window := start.UTC().Truncate(readWindow).Format("200601021504")
-	client := info.Article(input.Diagnostics && action == constants.READ_BLOG)
-	if input.Diagnostics && action == constants.READ_BLOG {
+	diagnostics := input.Diagnostics && action == constants.READ_BLOG
+	if diagnostics {
+		info.IPAddress = asc.ReadDetails.Address(ctx.Request).String()
+	}
+	client := info.Article(diagnostics)
+	if diagnostics {
 		client.UtmSource = analytics.TrafficSource(input.Source)
 	}
 	client.SessionId = "r1-" + window + "-" + asc.readMAC("session", window, id, alias)

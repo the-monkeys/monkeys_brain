@@ -16,6 +16,8 @@ func TestReadReceipt(t *testing.T) {
 	h.Set("User-Agent", "Mozilla/5.0 (Linux; Android 13) Chrome/135.0 Mobile")
 	h.Set("X-Visitor-ID", "guest-123")
 	h.Set("X-Session-ID", "tab-1")
+	h.Set("X-Forwarded-For", "81.2.69.27")
+	h.Set("X-Real-IP", "81.2.69.27")
 	c.Request.RemoteAddr = "172.35.4.9:12345"
 	svc := &BlogServiceClient{config: &config.Config{JWT: config.JWT{SecretKey: "local-test-only"}}}
 	now := time.Date(2026, 12, 31, 23, 59, 58, 0, time.UTC)
