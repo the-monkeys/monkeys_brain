@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_group/pb"
+	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/readdetail"
 )
 
 // accountID returns the caller's account id, empty for anonymous requests.
@@ -130,6 +131,7 @@ func (gsc *GroupServiceClient) CreateGroup(ctx *gin.Context) {
 	if gsc.fail(ctx, err, "create group") {
 		return
 	}
+	readdetail.Created(ctx, "Created group", "group_created:"+res.GetGroup().GetSlug())
 	ctx.JSON(http.StatusCreated, res)
 }
 

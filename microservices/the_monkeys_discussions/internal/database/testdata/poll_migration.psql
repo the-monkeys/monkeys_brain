@@ -1,0 +1,59 @@
+-- Run with psql -X -f in a test database. All objects and writes are temporary.
+\set ON_ERROR_STOP on
+BEGIN;
+CREATE TEMP TABLE user_account(id bigint PRIMARY KEY);
+CREATE TEMP TABLE discussion_posts(id bigint PRIMARY KEY);
+CREATE TEMP TABLE topic_senses(id bigint PRIMARY KEY);
+SET LOCAL search_path = pg_temp;
+INSERT INTO user_account VALUES (1);
+INSERT INTO discussion_posts VALUES (1);
+INSERT INTO topic_senses VALUES (1);
+
+-- Fresh 26 goes through the bridge. A legacy 27 starts directly at 28.
+\ir ../../../../../schema/000027_reserved.up.sql
+\ir ../../../../../schema/000028_discussion_polls.up.sql
+INSERT INTO discussion_poll_options VALUES (1,1,'A'), (1,2,'B');
+INSERT INTO discussion_poll_votes VALUES (1,1,2);
+-- Simulate the earlier poll preview that already had rows at 27.
+\ir ../../../../../schema/000028_discussion_polls.up.sql
+DO $$
+BEGIN
+  IF (SELECT position FROM discussion_poll_votes WHERE post_id=1 AND user_id=1) IS DISTINCT FROM 2
+    THEN RAISE EXCEPTION 'lost existing vote'; END IF;
+  BEGIN
+    INSERT INTO discussion_poll_votes VALUES (1,1,1);
+    RAISE EXCEPTION 'duplicate vote allowed';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE discussion_poll_votes SET position=3;
+    RAISE EXCEPTION 'vote for nonexistent option allowed';
+  EXCEPTION WHEN foreign_key_violation THEN NULL;
+  END;
+END $$;
+\ir ../../../../../schema/000029_discussion_poll_choices.up.sql
+DO $$
+BEGIN
+  IF (SELECT poll_multiple FROM discussion_posts WHERE id=1) IS DISTINCT FROM false OR
+     (SELECT position FROM discussion_poll_votes WHERE post_id=1 AND user_id=1) IS DISTINCT FROM 2
+    THEN RAISE EXCEPTION 'legacy poll changed'; END IF;
+END $$;
+INSERT INTO discussion_posts VALUES (2,true);
+INSERT INTO discussion_poll_options VALUES (2,1,'A'),(2,2,'B');
+INSERT INTO discussion_poll_votes VALUES (2,1,1);
+INSERT INTO discussion_poll_extra_choices VALUES (2,1,2);
+DELETE FROM discussion_posts WHERE id=2;
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM discussion_poll_extra_choices)
+    THEN RAISE EXCEPTION 'unowned extra choice'; END IF;
+END $$;
+\ir ../../../../../schema/000029_discussion_poll_choices.down.sql
+\ir ../../../../../schema/000028_discussion_polls.down.sql
+\ir ../../../../../schema/000027_reserved.down.sql
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM topic_senses) <> 1 OR (SELECT count(*) FROM discussion_posts) <> 1
+    THEN RAISE EXCEPTION 'unrelated records changed'; END IF;
+END $$;
+ROLLBACK;

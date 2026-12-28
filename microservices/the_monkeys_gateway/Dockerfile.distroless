@@ -18,7 +18,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
     -a -installsuffix cgo \
     -ldflags='-w -s -extldflags "-static"' \
     -tags netgo,osusergo \
-    -o gateway-service ./microservices/the_monkeys_gateway/main.go
+    -o gateway-service ./microservices/the_monkeys_gateway
 
 # Production stage using Google's Distroless (most secure)
 FROM gcr.io/distroless/static-debian12:nonroot

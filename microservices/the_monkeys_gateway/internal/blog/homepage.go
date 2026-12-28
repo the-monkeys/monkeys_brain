@@ -71,7 +71,7 @@ func (asc *BlogServiceClient) homepageMetadata(ctx context.Context, c *gin.Conte
 	stream, err := asc.Client.GetBlogsMetadata(ctx, &pb.BlogListReq{
 		Limit: int32(limit), Offset: int32(offset), BlogIds: ids,
 		Ip: client.IPAddress, Client: client.ClientType, SessionId: client.SessionID, UserAgent: client.UserAgent,
-		Referrer: client.Referrer, Platform: utils.GetBlogPlatform(c), ClientInfo: createClientInfo(client),
+		Referrer: client.Referrer, Platform: utils.GetBlogPlatform(c), ClientInfo: client.Blog(),
 	}, grpc.MaxCallRecvMsgSize(32<<20))
 	if err != nil {
 		return page, err

@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	authPb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_authz/pb"
-	blogPb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_blog/pb"
 )
 
 // Utility functions for parsing client data
@@ -214,6 +212,7 @@ func GetIntQuery(ctx *gin.Context, key string, defaultValue int) int {
 
 // GetClientInfo extracts comprehensive client information from request headers
 type ClientInfo struct {
+	prefetch bool
 	// Basic information (existing)
 	IPAddress      string
 	UserAgent      string
@@ -273,6 +272,10 @@ type ClientInfo struct {
 
 // GetClientInfo returns structured client information from the request
 func GetClientInfo(ctx *gin.Context) ClientInfo {
+	const key = "monkeys.client-info"
+	if v, ok := ctx.Get(key); ok {
+		return v.(ClientInfo)
+	}
 	// Get basic information
 	ipAddress := GetClientIP(ctx)
 	userAgent := ctx.Request.UserAgent()
@@ -303,6 +306,7 @@ func GetClientInfo(ctx *gin.Context) ClientInfo {
 	firstSeen, lastSeen, collectedAt := getTimestamps(ctx)
 
 	ci := ClientInfo{
+		prefetch: strings.Contains(strings.ToLower(ctx.GetHeader("Sec-Purpose")+" "+ctx.GetHeader("Purpose")), "prefetch"),
 		// Basic information (existing)
 		IPAddress:      ipAddress,
 		UserAgent:      userAgent,
@@ -313,7 +317,7 @@ func GetClientInfo(ctx *gin.Context) ClientInfo {
 		Platform:       platform,
 		Browser:        browser,
 		Origin:         ctx.Request.Header.Get("Origin"),
-		RealIP:         GetClientIP(ctx),
+		RealIP:         ipAddress,
 		DeviceType:     ctx.Request.Header.Get("X-Device"),
 		Os:             ctx.Request.Header.Get("X-Os"),
 		Accept:         accept,
@@ -360,13 +364,14 @@ func GetClientInfo(ctx *gin.Context) ClientInfo {
 		CollectedAt: collectedAt,
 	}
 
+	ctx.Set(key, ci)
 	return ci
 }
 
 // getDNT determines DNT (Do Not Track) from headers with fallback
 func getDNT(ctx *gin.Context) string {
 	dnt := ctx.Request.Header.Get("Sec-Gpc")
-	if dnt == "" {
+	if dnt == "" || ctx.GetHeader("DNT") == "1" {
 		dnt = ctx.Request.Header.Get("Dnt")
 	}
 	return dnt
@@ -566,42 +571,4 @@ func getTimestamps(ctx *gin.Context) (string, string, string) {
 	}
 
 	return firstSeen, currentTime, currentTime
-}
-
-// GetAuthPlatform converts platform string to auth protobuf enum
-func GetAuthPlatform(ctx *gin.Context) authPb.Platform {
-	platformStr := getPlatform(ctx)
-	switch platformStr {
-	case "PLATFORM_WEB":
-		return authPb.Platform_PLATFORM_WEB
-	case "PLATFORM_MOBILE":
-		return authPb.Platform_PLATFORM_MOBILE
-	case "PLATFORM_TABLET":
-		return authPb.Platform_PLATFORM_TABLET
-	case "PLATFORM_API":
-		return authPb.Platform_PLATFORM_API
-	case "PLATFORM_DESKTOP":
-		return authPb.Platform_PLATFORM_DESKTOP
-	default:
-		return authPb.Platform_PLATFORM_UNSPECIFIED
-	}
-}
-
-// GetBlogPlatform converts platform string to blog protobuf enum
-func GetBlogPlatform(ctx *gin.Context) blogPb.Platform {
-	platformStr := getPlatform(ctx)
-	switch platformStr {
-	case "PLATFORM_WEB":
-		return blogPb.Platform_PLATFORM_WEB
-	case "PLATFORM_MOBILE":
-		return blogPb.Platform_PLATFORM_MOBILE
-	case "PLATFORM_TABLET":
-		return blogPb.Platform_PLATFORM_TABLET
-	case "PLATFORM_API":
-		return blogPb.Platform_PLATFORM_API
-	case "PLATFORM_DESKTOP":
-		return blogPb.Platform_PLATFORM_DESKTOP
-	default:
-		return blogPb.Platform_PLATFORM_UNSPECIFIED
-	}
 }

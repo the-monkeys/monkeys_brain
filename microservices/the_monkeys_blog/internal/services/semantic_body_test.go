@@ -91,28 +91,18 @@ func assertSemanticBodyResponse(t *testing.T, got map[string]any) {
 	}
 }
 
-func TestV2TracksOrdinaryReadsButNotExactMaintenanceRead(t *testing.T) {
-	const maintenanceUA = "Monkeys-Topic-Semantics-Bot/1.0"
-	tests := []struct {
-		name  string
-		req   *pb.BlogReq
-		track bool
-	}{
-		{"nil request", nil, true},
-		{"empty user agent", &pb.BlogReq{}, true},
-		{"ordinary client", &pb.BlogReq{UserAgent: "Mozilla/5.0"}, true},
-		{"different version", &pb.BlogReq{UserAgent: "Monkeys-Topic-Semantics-Bot/2.0"}, true},
-		{"different case", &pb.BlogReq{UserAgent: "monkeys-topic-semantics-bot/1.0"}, true},
-		{"added suffix", &pb.BlogReq{UserAgent: maintenanceUA + " browser"}, true},
-		{"exact public maintenance read", &pb.BlogReq{UserAgent: maintenanceUA}, false},
-		{"draft activity is retained", &pb.BlogReq{UserAgent: maintenanceUA, IsDraft: true}, true},
+func TestActivityClientCompatibility(t *testing.T) {
+	blog := &BlogService{}
+	nested := &pb.ClientInfo{SessionId: "new", DeviceType: "tablet", VisitorId: "alias"}
+	if got := blog.extractClientInfo(&pb.BlogReq{SessionId: "old", ClientInfo: nested}); got != nested {
+		t.Fatal("nested client must take precedence")
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := shouldTrackBlogRead(tt.req); got != tt.track {
-				t.Errorf("shouldTrackBlogRead = %v, want %v", got, tt.track)
-			}
-		})
+	legacy := blog.extractClientInfo(&pb.BlogReq{SessionId: "old", UserAgent: "Mozilla/5.0", Platform: pb.Platform_PLATFORM_WEB, Ip: "127.0.0.1"})
+	if legacy.SessionId != "old" || legacy.IpAddress != "127.0.0.1" || legacy.UserAgent != "Mozilla/5.0" || legacy.Platform != pb.Platform_PLATFORM_WEB {
+		t.Fatal("legacy metadata lost")
+	}
+	if got := blog.extractClientInfo((*pb.BlogReq)(nil)); got == nil {
+		t.Fatal("nil lookup")
 	}
 }
 

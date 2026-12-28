@@ -18,6 +18,8 @@ import (
 // Postgres as groups and users. Account ids on the wire are resolved to
 // user_account.id inside this package.
 type DiscussionDB interface {
+	DiscussionSummary(ctx context.Context, accountID, publicID string) (*discussions.Post, error)
+	VoteDiscussion(ctx context.Context, accountID, publicID string, positions []int32) (*discussions.Post, error)
 	ListPublicDiscussionIDs(ctx context.Context, before string) ([]string, string, error)
 	CreateDiscussion(ctx context.Context, in discussions.CreateInput) (*discussions.Post, error)
 	ListDiscussions(ctx context.Context, in discussions.ListInput) ([]*discussions.Post, error)

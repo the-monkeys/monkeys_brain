@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	moderationpb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_moderation/pb"
+	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/readdetail"
 	"net"
 	"net/http"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	activitypb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_activity/pb"
 	blogpb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_blog/pb"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_event/pb"
 	grouppb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_group/pb"
@@ -26,22 +28,26 @@ import (
 )
 
 type AdminServiceClient struct {
-	Moderation moderationpb.ModerationServiceClient
-	Client     userpb.UserServiceClient
-	Events     pb.EventServiceClient
-	Blogs      blogpb.BlogServiceClient
-	Groups     grouppb.GroupServiceClient
-	logger     *zap.SugaredLogger
+	Participation   userpb.StaffParticipationClient
+	DiscussionStats func(context.Context, string) (int32, int32, bool)
+	ReadDetails     *readdetail.Store
+	Activity        activitypb.ActivityServiceClient
+	Moderation      moderationpb.ModerationServiceClient
+	Client          userpb.UserServiceClient
+	Events          pb.EventServiceClient
+	Blogs           blogpb.BlogServiceClient
+	Groups          grouppb.GroupServiceClient
+	logger          *zap.SugaredLogger
 }
 
-func NewAdminServiceClient(cfg *config.Config, log *zap.SugaredLogger) userpb.UserServiceClient {
+func newAdminClients(cfg *config.Config, log *zap.SugaredLogger) (userpb.UserServiceClient, userpb.StaffParticipationClient) {
 	userService := fmt.Sprintf("%s:%d", cfg.Microservices.TheMonkeysUser, cfg.Microservices.UserPort)
 	cc, err := grpc.NewClient(userService, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		log.Errorf("cannot dial to grpc user server for admin: %v", err)
 	}
 	log.Infof("✅ admin service is dialing to user rpc server at: %v", cfg.Microservices.TheMonkeysUser)
-	return userpb.NewUserServiceClient(cc)
+	return userpb.NewUserServiceClient(cc), userpb.NewStaffParticipationClient(cc)
 }
 
 // LocalNetworkMiddleware restricts access to RFC1918 / loopback peers.
@@ -64,7 +70,20 @@ func LocalNetworkMiddleware(log *zap.SugaredLogger) gin.HandlerFunc {
 // cannot pass by sending X-Forwarded-For: 127.0.0.1). If the peer is already
 // private (loopback or docker nginx), gin's ClientIP / forwarded header is used.
 func RequestIsLocal(c *gin.Context) bool {
-	return isLocalNetwork(requestIP(c))
+	if !isLocalNetwork(parseIPHost(c.Request.RemoteAddr)) || !isLocalNetwork(requestIP(c)) {
+		return false
+	}
+	// Reject a public hop even when a local proxy or a second header masks it.
+	for _, header := range []string{"X-Forwarded-For", "X-Real-IP"} {
+		for _, chain := range c.Request.Header.Values(header) {
+			for _, hop := range strings.Split(chain, ",") {
+				if !isLocalNetwork(net.ParseIP(strings.TrimSpace(hop))) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 func requestIP(c *gin.Context) net.IP {
@@ -137,8 +156,9 @@ func AdminKeyMiddleware(adminKey string, log *zap.SugaredLogger) gin.HandlerFunc
 }
 
 func RegisterAdminRouter(router *gin.Engine, cfg *config.Config, authClient *auth.ServiceClient, eventClient pb.EventServiceClient, blogClient blogpb.BlogServiceClient, groupClient grouppb.GroupServiceClient, logg *zap.SugaredLogger) *AdminServiceClient {
+	users, participation := newAdminClients(cfg, logg)
 	asc := &AdminServiceClient{
-		Client: NewAdminServiceClient(cfg, logg),
+		Client: users, Participation: participation,
 		Events: eventClient,
 		Blogs:  blogClient,
 		Groups: groupClient,

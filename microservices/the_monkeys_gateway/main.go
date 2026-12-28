@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/the-monkeys/the_monkeys/config"
 	"github.com/the-monkeys/the_monkeys/logger"
+	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/activity"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/admin"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/auth"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/blog"
@@ -25,6 +26,7 @@ import (
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/idempotency"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/moderation"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/notification"
+	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/readdetail"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/snapshot"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/storage"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/storage_v2"
@@ -116,6 +118,9 @@ func main() {
 	identity := auth.InitAuthMiddleware(authClient, log)
 	server.router.Use(contentPolicy.Middleware(identity.LoadOptionalIdentity))
 	contentPolicy.RegisterRoutes(server.router, identity)
+	details := readdetail.New(searchCache.RedisClient(), os.Getenv("ARTICLE_TRUSTED_PROXIES"))
+	server.router.Use(details.Observe)
+	server.router.POST("/api/v2/activity/actions/:action", middleware.RateLimiterMiddleware("20-S"), identity.AuthOptional, readdetail.BrowserAction)
 	userClient := user_service.RegisterUserRouter(server.router, cfg, authClient, log, searchCache, creationGuard)
 	blogClient := blog.RegisterBlogRouter(server.router, cfg, authClient, userClient, log)
 	// Phase 3: search-v2 blog & autocomplete endpoints. Hits ES via the
@@ -128,21 +133,24 @@ func main() {
 	eventClient := events.RegisterEventRouter(server.router, cfg, authClient, storageV2Svc, log, creationGuard)
 	eventClient.Moderation = policyClient
 	groupClient := groups.RegisterGroupRouter(server.router, cfg, authClient, eventClient.Client, blogClient.Client, storageV2Svc, log, creationGuard)
-	discussions.RegisterDiscussionRouter(server.router, cfg, authClient, log)
+	discussionClient := discussions.RegisterDiscussionRouter(server.router, cfg, authClient, log)
 	blogClient.Groups = groupClient.Client
 	userClient.ACL = &blogacl.Checker{Blogs: blogClient.Client, Groups: groupClient.Client, Log: log}
 	adminClient := admin.RegisterAdminRouter(server.router, cfg, authClient, eventClient.Client, blogClient.Client, groupClient.Client, log)
+	adminClient.Activity = userClient.ActivityCli
+	server.router.POST("/api/v2/activity/referrals", middleware.RateLimiterMiddleware("20-S"), identity.AuthOptional, activity.Referral(userClient.ActivityCli))
+	blogClient.ReadDetails = details
+	adminClient.ReadDetails = blogClient.ReadDetails
+	discussionClient.Recorder.ReadDetails = blogClient.ReadDetails
+	discussionClient.Activity = userClient.ActivityCli
+	adminClient.DiscussionStats = discussionClient.PublicStats
 	adminClient.Moderation = policyClient
 	adminClient.RegisterModerationRoutes(server.router, authClient, contentPolicy, log)
 	systems.RegisterSystemRouter(server.router, cfg, log)
 	snapshot.RegisterRoutes(server.router, cfg, log)
 
 	// Health check endpoint
-	server.router.GET("/healthz", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{
-			"status": "healthy",
-		})
-	})
+	server.router.GET("/healthz", readiness(blogClient.Health, userClient.ActivityHealth))
 
 	printBanner(cfg)
 	server.start(context.Background(), cfg, log)

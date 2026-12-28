@@ -298,3 +298,25 @@ func TestHomepageRestrictionPreservesAssessmentAndCardOrder(t *testing.T) {
 		t.Fatal("raw content survived concealment", w.Body.String())
 	}
 }
+
+func TestDiscussionWritesRequireVisibleParent(t *testing.T) {
+	for _, action := range []string{"vote", "activity"} {
+		for _, tc := range []struct {
+			policy *fakePolicy
+			want   int
+		}{
+			{&fakePolicy{}, 403}, {&fakePolicy{denied: true}, 404}, {&fakePolicy{fail: true}, 503}, {&fakePolicy{revealed: true}, 204},
+		} {
+			path := "/api/v1/discussions/restricted/" + action
+			r := gin.New()
+			r.Use(New(tc.policy).Middleware(nil))
+			reached := false
+			r.POST(path, func(c *gin.Context) { reached = true; c.Status(204) })
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest("POST", path, nil))
+			if w.Code != tc.want || reached != (tc.want == 204) {
+				t.Errorf("%s %d reached %v, want %d", action, w.Code, reached, tc.want)
+			}
+		}
+	}
+}

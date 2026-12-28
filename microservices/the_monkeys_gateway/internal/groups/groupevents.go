@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	eventpb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_event/pb"
+	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/readdetail"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/utils"
 	"go.uber.org/zap"
 	"google.golang.org/grpc/status"
@@ -43,24 +44,6 @@ type GroupEventBody struct {
 	RequiresHostReview bool      `json:"requires_host_review"`
 }
 
-// eventClientInfo projects the request fingerprint onto the events service's
-// ClientInfo type, distinct from the groups service's own message.
-func eventClientInfo(ctx *gin.Context) *eventpb.ClientInfo {
-	info := utils.GetClientInfo(ctx)
-	return &eventpb.ClientInfo{
-		IpAddress:  info.IPAddress,
-		Client:     info.ClientType,
-		SessionId:  info.SessionID,
-		UserAgent:  info.UserAgent,
-		Referrer:   info.Referrer,
-		Platform:   info.Platform,
-		Timezone:   info.Timezone,
-		DeviceType: info.DeviceType,
-		Os:         info.Os,
-		Browser:    info.Browser,
-	}
-}
-
 func toTimestamp(t time.Time) *timestamppb.Timestamp {
 	if t.IsZero() {
 		return nil
@@ -91,7 +74,7 @@ func (gec *GroupEventClient) CreateGroupEvent(ctx *gin.Context) {
 		Tags:               body.Tags,
 		GroupSlug:          ctx.Param("slug"),
 		Visibility:         body.Visibility,
-		ClientInfo:         eventClientInfo(ctx),
+		ClientInfo:         utils.GetClientInfo(ctx).Event(),
 		RequiresHostReview: body.RequiresHostReview,
 	})
 	if err != nil {
@@ -109,5 +92,6 @@ func (gec *GroupEventClient) CreateGroupEvent(ctx *gin.Context) {
 		ctx.AbortWithStatusJSON(code, gin.H{"error": st.Message()})
 		return
 	}
+	readdetail.Created(ctx, "Created event", "event_created:"+res.GetEvent().GetSlug())
 	ctx.JSON(http.StatusCreated, res)
 }

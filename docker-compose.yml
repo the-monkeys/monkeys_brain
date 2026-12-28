@@ -273,10 +273,10 @@ services:
     # Health check using existing /healthz endpoint
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:${THE_MONKEYS_GATEWAY_INTERNAL_PORT}/healthz" ]
-      interval: 30s
+      interval: 10s
       timeout: 10s
       retries: 3
-      start_period: 15s
+      start_period: 5m
 
   the_monkeys_authz:
     image: ghcr.io/the-monkeys/monkeys-auth:latest

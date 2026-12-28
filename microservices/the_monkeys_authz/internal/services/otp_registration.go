@@ -59,7 +59,7 @@ func (as *AuthzSvc) InitiateRegistration(ctx context.Context, req *pb.InitiateRe
 
 	// Extract client info
 	clientInfo := as.extractClientInfo(req)
-	ip, client := utils.IpClientConvert(clientInfo.IPAddress, clientInfo.Client)
+	ip, client := utils.IpClientConvert(clientInfo.IpAddress, clientInfo.Client)
 
 	// Store in Redis with 10-min TTL — Redis auto-expires, no cleanup needed
 	pending := &db.PendingRegistration{
@@ -310,7 +310,7 @@ func (as *AuthzSvc) VerifyResetOTP(ctx context.Context, req *pb.VerifyResetOTPRe
 
 	// Track activity
 	clientInfo := as.extractClientInfo(req)
-	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IPAddress, clientInfo.Client)
+	user.IpAddress, user.Client = utils.IpClientConvert(clientInfo.IpAddress, clientInfo.Client)
 	as.trackAuthActivity(user, "verify_reset_otp", req)
 
 	return &pb.VerifyResetOTPRes{

@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	pb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_moderation/pb"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/searchcrawler"
+	"net/http"
 	"strings"
 	"time"
 )
@@ -216,10 +217,17 @@ func (s *Service) Middleware(identity gin.HandlerFunc) gin.HandlerFunc {
 		target := routeTarget(path)
 		parts := strings.Split(strings.Trim(path, "/"), "/")
 		child := target != nil && len(parts) > 4
-		if child && c.Request.Method == "GET" {
+		// Check the parent before a vote or read can have any side effect.
+		discussionWrite := child && target.Kind == "discussion" && c.Request.Method == http.MethodPost &&
+			(parts[4] == "vote" || parts[4] == "activity")
+		if child && (c.Request.Method == "GET" || discussionWrite) {
 			res, err := s.check(c, []*pb.Target{target}, strings.HasSuffix(path, "/share") || strings.HasSuffix(path, "/calendar"))
 			if err != nil {
 				c.AbortWithStatusJSON(503, gin.H{"error": "Content checks are temporarily unavailable."})
+				return
+			}
+			if discussionWrite && res.Items[0].Reason == "not_found" {
+				c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "Discussion unavailable."})
 				return
 			}
 			if res.Items[0].IsNsfw && (!res.Items[0].Revealed || strings.HasSuffix(path, "/share") || strings.HasSuffix(path, "/calendar")) {

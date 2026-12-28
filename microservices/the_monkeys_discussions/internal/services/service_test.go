@@ -161,3 +161,9 @@ func (s *stubDB) HideDiscussion(context.Context, string, string) error {
 }
 
 func (s *stubDB) Close() error { return nil }
+func (s *stubDB) DiscussionSummary(context.Context, string, string) (*discussions.Post, error) {
+	return s.post, s.err
+}
+func (s *stubDB) VoteDiscussion(context.Context, string, string, []int32) (*discussions.Post, error) {
+	return s.post, s.err
+}

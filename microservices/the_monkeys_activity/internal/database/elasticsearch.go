@@ -6,14 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/elastic/go-elasticsearch/v8"
 	"github.com/elastic/go-elasticsearch/v8/esapi"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_activity/pb"
+	"github.com/the-monkeys/the_monkeys/common/analytics"
 	"github.com/the-monkeys/the_monkeys/config"
 	"go.uber.org/zap"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -30,27 +31,8 @@ type ActivityDatabase interface {
 	GetAccountActivities(ctx context.Context, req *pb.GetAccountActivitiesRequest) ([]*pb.ActivityEvent, int64, error)
 	GetAdvancedAnalytics(ctx context.Context, req *pb.GetAdvancedAnalyticsRequest) (*pb.AdvancedAnalytics, error)
 	Health(ctx context.Context) error
-	StartIPResolver(ctx context.Context)
-	UpdateIPLocation(ctx context.Context, ip string, location *IPGeoLocation) error
 	UpdateTimeSeriesConfig(config TimeSeriesConfig)                   // Configure time-series behavior
 	GetIndexInfo(ctx context.Context) (map[string]interface{}, error) // Monitor index usage
-}
-
-type IPGeoLocation struct {
-	Status      string  `json:"status"`
-	Country     string  `json:"country"`
-	CountryCode string  `json:"countryCode"`
-	Region      string  `json:"region"`
-	RegionName  string  `json:"regionName"`
-	City        string  `json:"city"`
-	Zip         string  `json:"zip"`
-	Lat         float64 `json:"lat"`
-	Lon         float64 `json:"lon"`
-	Timezone    string  `json:"timezone"`
-	ISP         string  `json:"isp"`
-	Org         string  `json:"org"`
-	AS          string  `json:"as"`
-	Query       string  `json:"query"`
 }
 
 type BlogAnalytics struct {
@@ -235,7 +217,7 @@ func (db *ActivityDB) checkTrendingIndex(ctx context.Context) error {
 	}
 	var probe trendingResponse
 	if json.NewDecoder(res.Body).Decode(&probe) != nil || probe.Aggregations.Trending.Buckets == nil ||
-		validateHomepageTrendingSearch(probe.TimedOut, probe.Shards) != nil {
+		validateActivitySearch(probe.TimedOut, probe.Shards) != nil {
 		return errRecovering
 	}
 	return nil
@@ -531,11 +513,27 @@ func (db *ActivityDB) shouldUseTimeSeries(req *pb.TrackActivityRequest) bool {
 
 // saveToRegularIndex saves to the standard activity-events index
 func (db *ActivityDB) saveToRegularIndex(ctx context.Context, req *pb.TrackActivityRequest) (string, error) {
-	activityID := fmt.Sprintf("activity_%d_%s", time.Now().UnixNano(), req.GetUserId())
-	// Use deterministic ID for duration tracking to implement UPSERT (update existing instead of create)
-	if req.GetAction() == "read_duration" && req.GetSessionId() != "" && req.GetResourceId() != "" {
-		activityID = fmt.Sprintf("activity_duration_%s_%s", req.GetSessionId(), req.GetResourceId())
-		db.logger.Debugf("UPSERT: Using deterministic ID for duration tracking: %s", activityID)
+	now := time.Now().UTC()
+	indexMonth := now.Format("2006-01")
+	activityID := fmt.Sprintf("activity_%d_%s", now.UnixNano(), req.GetUserId())
+	scope := analytics.Article
+	if analytics.Discussion.IsRead(req.GetAction()) {
+		scope = analytics.Discussion
+	}
+	reading := scope.IsRead(req.GetAction())
+	if reading {
+		session := req.GetSessionId()
+		// Only Gateway-issued sessions can enter the read aggregates. Retries
+		// must target the same document even across a UTC month boundary.
+		if len(session) != 38 || !strings.HasPrefix(session, scope.Prefix) || session[15] != '-' || req.GetResourceId() == "" {
+			return "", nil
+		}
+		bucket, err := time.Parse("200601021504", session[3:15])
+		if err != nil {
+			return "", nil
+		}
+		indexMonth = bucket.Format("2006-01")
+		activityID = req.GetAction() + "_" + session
 	}
 
 	// Extract client information
@@ -543,7 +541,7 @@ func (db *ActivityDB) saveToRegularIndex(ctx context.Context, req *pb.TrackActiv
 
 	// Convert protobuf to document (full structure for regular index with comprehensive client info)
 	doc := map[string]interface{}{
-		"@timestamp":  time.Now().Format(time.RFC3339),
+		"@timestamp":  now.Format(time.RFC3339),
 		"id":          activityID,
 		"user_id":     req.GetUserId(),
 		"account_id":  req.GetAccountId(),
@@ -558,7 +556,25 @@ func (db *ActivityDB) saveToRegularIndex(ctx context.Context, req *pb.TrackActiv
 	}
 
 	// Add comprehensive client information
-	if clientInfo != nil {
+	if reading && clientInfo != nil {
+		doc["client_info"] = map[string]any{
+			"visitor_id": clientInfo.GetVisitorId(), "is_bot": clientInfo.GetIsBot(),
+			"device_type": clientInfo.GetDeviceType().String(), "os": clientInfo.GetOs(),
+			"os_version": clientInfo.GetOsVersion(), "browser": clientInfo.GetBrowser(),
+			"browser_version": clientInfo.GetBrowserVersion(),
+		}
+		doc["network_scope"] = clientInfo.GetConnection()
+		if source := analytics.TrafficSource(clientInfo.GetUtmSource()); source != "" && clientInfo.GetConnection() != "" && req.GetAction() == scope.Open {
+			doc["traffic_source"] = source
+		}
+		if scope, network := analytics.Network(clientInfo.GetIpAddress()); scope == "public" {
+			doc["network_prefix"] = network
+		}
+		if platform := clientInfo.GetPlatform(); platform != pb.Platform_PLATFORM_UNSPECIFIED && clientInfo.GetConnection() != "" {
+			doc["platform"] = platform.String()
+		}
+		delete(doc, "metadata")
+	} else if clientInfo != nil {
 		doc["client_info"] = map[string]interface{}{
 			// Network Information
 			"ip_address":        clientInfo.GetIpAddress(),
@@ -654,30 +670,65 @@ func (db *ActivityDB) saveToRegularIndex(ctx context.Context, req *pb.TrackActiv
 		doc["referrer"] = ""
 	}
 
-	docBytes, err := json.Marshal(doc)
+	// Preserve the historical wildcard and .keyword mappings. Rely on normal
+	// segment refresh rather than forcing a refresh for every activity.
+	index := ActivityEventIndex + "_" + indexMonth
+	duration := req.GetAction() == scope.Duration
+	if duration {
+		// A tab may hide and resume many times. All reports carry cumulative
+		// visible time, so an old retry must neither add to nor shorten the total.
+		doc = map[string]any{
+			"upsert": doc,
+			"script": map[string]any{
+				"source": "if (params.duration > ctx._source.duration_ms) { ctx._source.duration_ms = params.duration } else { ctx.op = 'noop' }",
+				"params": map[string]int64{"duration": req.GetDurationMs()},
+			},
+		}
+	}
+	data, err := json.Marshal(doc)
 	if err != nil {
-		return "", fmt.Errorf("failed to marshal document: %w", err)
+		return "", fmt.Errorf("failed to marshal activity: %w", err)
+	}
+	var write esapi.Request
+	if duration {
+		retries := 3
+		write = esapi.UpdateRequest{Index: index, DocumentID: activityID, Body: bytes.NewReader(data), RetryOnConflict: &retries}
+	} else {
+		create := esapi.IndexRequest{Index: index, DocumentID: activityID, Body: bytes.NewReader(data)}
+		if reading {
+			create.OpType = "create"
+			if doc["network_prefix"] != nil {
+				create.Pipeline = os.Getenv("ACTIVITY_GEOIP_PIPELINE")
+			}
+		}
+		write = create
 	}
 
-	// Index the document with immediate refresh for critical data
-	indexReq := esapi.IndexRequest{
-		// Index ex: activity_events_2025-12-22
-		Index: fmt.Sprintf(
-			"%s_%s",
-			ActivityEventIndex,
-			time.Now().Format(time.DateOnly),
-		),
-		DocumentID: activityID,
-		Body:       bytes.NewReader(docBytes),
-		Refresh:    "true", // Immediate refresh for critical data
-	}
-
-	res, err := indexReq.Do(ctx, db.client)
+	res, err := write.Do(ctx, db.client)
 	if err != nil {
 		return "", fmt.Errorf("failed to index document: %w", err)
 	}
+	// A removed optional pipeline must not drop a verified open. Retry only
+	// this specific rejection with the same create-only ID and masked body.
+	if create, ok := write.(esapi.IndexRequest); ok && create.Pipeline != "" && res.StatusCode == http.StatusBadRequest {
+		var problem struct{ Error struct{ Type, Reason string } }
+		err := json.NewDecoder(res.Body).Decode(&problem)
+		res.Body.Close()
+		if err != nil || problem.Error.Type != "illegal_argument_exception" ||
+			problem.Error.Reason != "pipeline with id ["+create.Pipeline+"] does not exist" {
+			return "", fmt.Errorf("article indexing rejected: HTTP 400")
+		}
+		db.logger.Warn("article GeoIP pipeline missing, saving without enrichment")
+		create.Pipeline, create.Body = "", bytes.NewReader(data)
+		res, err = create.Do(ctx, db.client)
+		if err != nil {
+			return "", fmt.Errorf("failed to index without GeoIP: %w", err)
+		}
+	}
 	defer res.Body.Close()
-
+	if reading && !duration && res.StatusCode == http.StatusConflict {
+		return activityID, nil
+	}
 	if res.IsError() {
 		return "", fmt.Errorf("indexing failed: %s", res.String())
 	}
@@ -1389,7 +1440,6 @@ func (db *ActivityDB) GetIndexInfo(ctx context.Context) (map[string]interface{},
 	return info, nil
 }
 
-// GetBlogAnalytics calculates detailed analytics for a specific blog
 // parseTimeRange converts a time_range string (e.g., "24h", "7d", "30d") into
 // Elasticsearch range expressions for tiered resolution:
 //   - hourly: bounded to min(requested, 48h) to cap at ~48 buckets
@@ -1424,12 +1474,58 @@ func parseTimeRange(timeRange string) (hourlyGte, dailyGte string) {
 	return hourlyGte, dailyGte
 }
 
+// Avoid building histograms and cardinality sketches on every historical daily
+// shard. This size-zero probe has no relative dates, so Elasticsearch can reuse
+// unchanged shards' results and invalidate them itself on refresh.
+func (db *ActivityDB) articleIndices(ctx context.Context, blogID string) (string, error) {
+	const all = ActivityEventIndex + "*"
+	probe := readAgg{
+		"size": 0, "track_total_hits": false, "timeout": "4s",
+		"query": readAgg{"term": readAgg{"resource_id.keyword": blogID}},
+		"aggs":  readAgg{"indices": readAgg{"terms": readAgg{"field": "_index", "size": 128}}},
+	}
+	var result struct {
+		Indices struct {
+			Other   *int64 `json:"sum_other_doc_count"`
+			Buckets []struct{ Key string }
+		}
+	}
+	if err := db.readAggregations(ctx, all, probe, &result); err != nil {
+		return "", err
+	}
+	indices := result.Indices
+	if indices.Other == nil || indices.Buckets == nil {
+		return "", fmt.Errorf("missing activity index buckets")
+	}
+	if *indices.Other != 0 {
+		return all, nil
+	}
+	names := make([]string, 0, len(indices.Buckets))
+	for _, b := range indices.Buckets {
+		if !strings.HasPrefix(b.Key, ActivityEventIndex) || strings.ContainsAny(b.Key, ",*?/#:") {
+			return all, nil
+		}
+		names = append(names, b.Key)
+	}
+	// Bound the URL size on long-lived or heavily read articles.
+	if joined := strings.Join(names, ","); len(joined) < 3500 {
+		return joined, nil
+	}
+	return all, nil
+}
+
 func (db *ActivityDB) GetBlogAnalytics(ctx context.Context, blogID string, timeRange string) (*BlogAnalytics, error) {
+	indices, err := db.articleIndices(ctx, blogID)
+	if err != nil {
+		return nil, err
+	}
 	hourlyGte, dailyGte := parseTimeRange(timeRange)
 	query := map[string]interface{}{
+		"track_total_hits": false,
+		"timeout":          "4s",
 		"query": map[string]interface{}{
 			"bool": map[string]interface{}{
-				"must": []map[string]interface{}{
+				"filter": []map[string]interface{}{
 					{
 						"term": map[string]interface{}{
 							"resource_id.keyword": blogID,
@@ -1608,347 +1704,81 @@ func (db *ActivityDB) GetBlogAnalytics(ctx context.Context, blogID string, timeR
 		"size": 0,
 	}
 
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(query); err != nil {
-		return nil, fmt.Errorf("failed to encode query: %w", err)
+	// Decode counts directly as integers. Malformed buckets must never panic
+	// or silently turn an incomplete report into an apparent zero.
+	type count struct {
+		N *int64 `json:"doc_count"`
 	}
-
-	// Search across all activity indices
-	res, err := db.client.Search(
-		db.client.Search.WithContext(ctx),
-		db.client.Search.WithIndex("activity-events*"),
-		db.client.Search.WithBody(&buf),
-		db.client.Search.WithTrackTotalHits(true),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to execute search: %w", err)
+	type series struct {
+		Buckets []struct {
+			count
+			Key       any
+			Formatted *string `json:"key_as_string"`
+		}
 	}
-	defer res.Body.Close()
-
-	if res.IsError() {
-		return nil, fmt.Errorf("search request failed: %s", res.String())
+	type histogram struct{ Histogram series }
+	var result struct {
+		Likes count
+		Views struct {
+			count
+			Unique                                        struct{ Value int64 } `json:"unique_users"`
+			Countries, Cities, Platforms, ISPs, Referrers series
+			Daily                                         histogram `json:"daily_activity"`
+			Hourly                                        histogram `json:"hourly_activity"`
+			Realtime                                      histogram `json:"realtime_views"`
+			Monthly                                       series    `json:"monthly_activity"`
+		}
+		Durations struct {
+			count
+			Valid        count `json:"valid_views"`
+			Bounces      count
+			Average      struct{ Value float64 } `json:"avg_read_time"`
+			Distribution series                  `json:"read_time_dist"`
+		}
 	}
-
-	var result map[string]interface{}
-	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
-		return nil, fmt.Errorf("failed to decode search response: %w", err)
+	v, d := &result.Views, &result.Durations
+	analytics := &BlogAnalytics{}
+	if indices != "" {
+		if err := db.readAggregations(ctx, indices, query, &result); err != nil {
+			return nil, err
+		}
+		if result.Likes.N == nil || v.N == nil || d.N == nil || d.Valid.N == nil || d.Bounces.N == nil {
+			return nil, fmt.Errorf("incomplete article counts")
+		}
+		analytics.TotalReads, analytics.TotalLikes, analytics.UniqueReaders = *v.N, *result.Likes.N, v.Unique.Value
+		analytics.ValidViews, analytics.Bounces, analytics.AvgReadTimeMs = *d.Valid.N, *d.Bounces.N, d.Average.Value
 	}
-
-	aggregations, ok := result["aggregations"].(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("aggregations not found in response")
-	}
-
-	analytics := &BlogAnalytics{
-		Countries:            make(map[string]int64),
-		Referrers:            make(map[string]int64),
-		Platforms:            make(map[string]int64),
-		Cities:               make(map[string]int64),
-		ISPs:                 make(map[string]int64),
-		DailyActivity:        make(map[string]int64),
-		HourlyActivity:       make(map[string]int64),
-		MonthlyActivity:      make(map[string]int64),
-		ReadTimeDistribution: make(map[string]int64),
-		RealtimeViews:        make(map[string]int64),
-	}
-
-	extractBuckets := func(aggMap map[string]interface{}, aggName string, targetMap map[string]int64) {
-		if agg, ok := aggMap[aggName].(map[string]interface{}); ok {
-			if buckets, ok := agg["buckets"].([]interface{}); ok {
-				for _, b := range buckets {
-					bucket := b.(map[string]interface{})
-					var key string
-					if k, ok := bucket["key_as_string"].(string); ok {
-						key = k
-					} else if k, ok := bucket["key"].(string); ok {
-						key = k
-					} else {
-						key = fmt.Sprintf("%v", bucket["key"])
-					}
-					docCount := int64(bucket["doc_count"].(float64))
-					targetMap[key] = docCount
-				}
+	for _, target := range []struct {
+		data series
+		out  *map[string]int64
+	}{
+		{v.Countries, &analytics.Countries}, {v.Cities, &analytics.Cities},
+		{v.Platforms, &analytics.Platforms}, {v.ISPs, &analytics.ISPs}, {v.Referrers, &analytics.Referrers},
+		{v.Daily.Histogram, &analytics.DailyActivity}, {v.Hourly.Histogram, &analytics.HourlyActivity},
+		{v.Monthly, &analytics.MonthlyActivity}, {v.Realtime.Histogram, &analytics.RealtimeViews},
+		{d.Distribution, &analytics.ReadTimeDistribution},
+	} {
+		if indices != "" && target.data.Buckets == nil {
+			return nil, fmt.Errorf("missing article buckets")
+		}
+		values := make(map[string]int64, len(target.data.Buckets))
+		for _, b := range target.data.Buckets {
+			if b.N == nil || b.Key == nil && b.Formatted == nil {
+				return nil, fmt.Errorf("invalid article bucket")
 			}
-		}
-	}
-
-	// Parse Likes
-	if likesAgg, ok := aggregations["likes"].(map[string]interface{}); ok {
-		if docCount, ok := likesAgg["doc_count"].(float64); ok {
-			analytics.TotalLikes = int64(docCount)
-		}
-	}
-
-	// Parse Views and nested aggregations
-	if viewsAgg, ok := aggregations["views"].(map[string]interface{}); ok {
-		if docCount, ok := viewsAgg["doc_count"].(float64); ok {
-			analytics.TotalReads = int64(docCount)
-		}
-
-		if uniqueUsers, ok := viewsAgg["unique_users"].(map[string]interface{}); ok {
-			if value, ok := uniqueUsers["value"].(float64); ok {
-				analytics.UniqueReaders = int64(value)
+			key := fmt.Sprint(b.Key)
+			if b.Formatted != nil {
+				key = *b.Formatted
 			}
+			values[key] = *b.N
 		}
-
-		extractBuckets(viewsAgg, "countries", analytics.Countries)
-		extractBuckets(viewsAgg, "referrers", analytics.Referrers)
-		extractBuckets(viewsAgg, "platforms", analytics.Platforms)
-		extractBuckets(viewsAgg, "cities", analytics.Cities)
-		extractBuckets(viewsAgg, "isps", analytics.ISPs)
-		extractBuckets(viewsAgg, "monthly_activity", analytics.MonthlyActivity)
-
-		// daily_activity and hourly_activity are nested under filter aggs
-		if dailyAgg, ok := viewsAgg["daily_activity"].(map[string]interface{}); ok {
-			extractBuckets(dailyAgg, "histogram", analytics.DailyActivity)
-		}
-		if hourlyAgg, ok := viewsAgg["hourly_activity"].(map[string]interface{}); ok {
-			extractBuckets(hourlyAgg, "histogram", analytics.HourlyActivity)
-		}
-
-		// Realtime views is nested deeper
-		if realtime, ok := viewsAgg["realtime_views"].(map[string]interface{}); ok {
-			extractBuckets(realtime, "histogram", analytics.RealtimeViews)
-		}
+		*target.out = values
 	}
-
-	// Parse Durations
-	if durationsAgg, ok := aggregations["durations"].(map[string]interface{}); ok {
-		if validViews, ok := durationsAgg["valid_views"].(map[string]interface{}); ok {
-			if docCount, ok := validViews["doc_count"].(float64); ok {
-				analytics.ValidViews = int64(docCount)
-			}
-		}
-
-		if bounces, ok := durationsAgg["bounces"].(map[string]interface{}); ok {
-			if docCount, ok := bounces["doc_count"].(float64); ok {
-				analytics.Bounces = int64(docCount)
-			}
-		}
-
-		if avgTime, ok := durationsAgg["avg_read_time"].(map[string]interface{}); ok {
-			if val, ok := avgTime["value"].(float64); ok {
-				analytics.AvgReadTimeMs = val
-			}
-		}
-		extractBuckets(durationsAgg, "read_time_dist", analytics.ReadTimeDistribution)
+	if indices == "" {
+		// The range aggregation returns these buckets even for an empty report.
+		analytics.ReadTimeDistribution = map[string]int64{"<30s": 0, "30s-1m": 0, "1m-3m": 0, ">3m": 0}
 	}
-
 	return analytics, nil
-}
-
-// StartIPResolver starts a background routine to resolve missing countries from IPs
-func (db *ActivityDB) StartIPResolver(ctx context.Context) {
-	ticker := time.NewTicker(2 * time.Minute)
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				db.resolveMissingCountries(ctx)
-			}
-		}
-	}()
-}
-
-func (db *ActivityDB) resolveMissingCountries(ctx context.Context) {
-	// Find documents with missing country but present IP
-	query := map[string]interface{}{
-		"query": map[string]interface{}{
-			"bool": map[string]interface{}{
-				"must": []map[string]interface{}{
-					{
-						"exists": map[string]interface{}{
-							"field": "client_ip",
-						},
-					},
-				},
-				"should": []map[string]interface{}{
-					{
-						"bool": map[string]interface{}{
-							"must_not": map[string]interface{}{
-								"exists": map[string]interface{}{
-									"field": "country",
-								},
-							},
-						},
-					},
-					{
-						"term": map[string]interface{}{
-							"country.keyword": "",
-						},
-					},
-				},
-				"minimum_should_match": 1,
-			},
-		},
-		"aggs": map[string]interface{}{
-			"ips": map[string]interface{}{
-				"terms": map[string]interface{}{
-					"field": "client_ip.keyword",
-					"size":  100, // Process 100 IPs at a time
-				},
-			},
-		},
-		"size": 0,
-	}
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(query); err != nil {
-		db.logger.Errorw("failed to encode ip resolution query", "error", err)
-		return
-	}
-
-	res, err := db.client.Search(
-		db.client.Search.WithContext(ctx),
-		db.client.Search.WithIndex("activity-events*"),
-		db.client.Search.WithBody(&buf),
-	)
-	if err != nil {
-		db.logger.Errorw("failed to search for missing countries", "error", err)
-		return
-	}
-	defer res.Body.Close()
-
-	if res.IsError() {
-		db.logger.Errorw("search for missing countries failed", "status", res.Status())
-		return
-	}
-
-	var result map[string]interface{}
-	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
-		return
-	}
-
-	aggregations, ok := result["aggregations"].(map[string]interface{})
-	if !ok {
-		return
-	}
-
-	ipsAgg, ok := aggregations["ips"].(map[string]interface{})
-	if !ok {
-		return
-	}
-
-	buckets, ok := ipsAgg["buckets"].([]interface{})
-	if !ok {
-		return
-	}
-
-	db.logger.Debugw("Found IPs to resolve", "count", len(buckets))
-
-	for _, b := range buckets {
-		bucket := b.(map[string]interface{})
-		ip := bucket["key"].(string)
-		db.logger.Debugw("Processing IP", "ip", ip)
-
-		// Resolve IP using external API
-		location, err := db.resolveIP(ip)
-		if err != nil {
-			db.logger.Errorw("failed to resolve ip", "ip", ip, "error", err)
-			continue
-		}
-
-		if location != nil && location.Status == "success" {
-			if err := db.UpdateIPLocation(ctx, ip, location); err != nil {
-				db.logger.Errorw("failed to update location for ip", "ip", ip, "error", err)
-			}
-		}
-
-		// Rate limiting for free API tier (45 req/min)
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
-func (db *ActivityDB) resolveIP(ip string) (*IPGeoLocation, error) {
-	// Handle local IPs
-	if strings.HasPrefix(ip, "10.") || strings.HasPrefix(ip, "192.168.") || strings.HasPrefix(ip, "172.") || ip == "127.0.0.1" || ip == "::1" {
-		return &IPGeoLocation{
-			Status:     "success",
-			Country:    "Local Network",
-			City:       "Localhost",
-			RegionName: "Local",
-			Timezone:   "UTC",
-			ISP:        "Local",
-		}, nil
-	}
-
-	resp, err := http.Get(fmt.Sprintf("http://ip-api.com/json/%s", ip))
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch IP geolocation: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read response body: %w", err)
-	}
-
-	var location IPGeoLocation
-	if err := json.Unmarshal(body, &location); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal geolocation response: %w", err)
-	}
-
-	return &location, nil
-}
-
-// UpdateIPLocation updates all documents with the given IP to have the specified location data
-func (db *ActivityDB) UpdateIPLocation(ctx context.Context, ip string, location *IPGeoLocation) error {
-	db.logger.Debugw("Updating IP location", "ip", ip, "location", location)
-	query := map[string]interface{}{
-		"script": map[string]interface{}{
-			"source": `
-				ctx._source.country = params.country;
-				ctx._source.city = params.city;
-				ctx._source.region = params.region;
-				ctx._source.timezone = params.timezone;
-				ctx._source.isp = params.isp;
-				if (ctx._source.client_info != null) {
-					ctx._source.client_info.country = params.country;
-					ctx._source.client_info.city = params.city;
-					ctx._source.client_info.timezone = params.timezone;
-				}
-			`,
-			"lang": "painless",
-			"params": map[string]interface{}{
-				"country":  location.Country,
-				"city":     location.City,
-				"region":   location.RegionName,
-				"timezone": location.Timezone,
-				"isp":      location.ISP,
-			},
-		},
-		"query": map[string]interface{}{
-			"term": map[string]interface{}{
-				"client_ip.keyword": ip,
-			},
-		},
-	}
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(query); err != nil {
-		return fmt.Errorf("failed to encode update query: %w", err)
-	}
-
-	res, err := db.client.UpdateByQuery(
-		[]string{"activity-events*"},
-		db.client.UpdateByQuery.WithContext(ctx),
-		db.client.UpdateByQuery.WithBody(&buf),
-		db.client.UpdateByQuery.WithConflicts("proceed"),
-	)
-	if err != nil {
-		return fmt.Errorf("failed to execute update by query: %w", err)
-	}
-	defer res.Body.Close()
-
-	if res.IsError() {
-		return fmt.Errorf("update by query failed: %s", res.String())
-	}
-
-	db.logger.Debugw("Updated IP location", "ip", ip, "country", location.Country, "city", location.City)
-
-	return nil
 }
 
 type trendingResponse struct {
@@ -2028,7 +1858,7 @@ func (db *ActivityDB) GetTrendingBlogs(ctx context.Context, req *pb.GetTrendingB
 		return nil, err
 	}
 	if homepagePolicy {
-		if err := validateHomepageTrendingSearch(searchRes.TimedOut, searchRes.Shards); err != nil {
+		if err := validateActivitySearch(searchRes.TimedOut, searchRes.Shards); err != nil {
 			return nil, err
 		}
 	}
@@ -2324,7 +2154,8 @@ func (db *ActivityDB) performSearch(ctx context.Context, index string, query map
 		return nil, err
 	}
 	if res.IsError() {
-		return nil, fmt.Errorf("search error: %s", res.String())
+		defer res.Body.Close()
+		return nil, fmt.Errorf("search error: %s", res.Status())
 	}
 	return res, nil
 }

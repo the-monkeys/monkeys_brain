@@ -5,8 +5,10 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	apb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_activity/pb"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_discussion/pb"
 	"github.com/the-monkeys/the_monkeys/config"
+	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/activity"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -22,8 +24,10 @@ const (
 
 // Client adapts the discussions gRPC service to REST.
 type Client struct {
-	svc pb.DiscussionServiceClient
-	log *zap.SugaredLogger
+	Recorder activity.Recorder
+	Activity apb.ActivityServiceClient
+	svc      pb.DiscussionServiceClient
+	log      *zap.SugaredLogger
 }
 
 func dial(cfg *config.Config, lg *zap.SugaredLogger) pb.DiscussionServiceClient {

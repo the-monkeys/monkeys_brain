@@ -470,25 +470,15 @@ func (blog *BlogService) GetBlogsBySlice(req *pb.GetBlogsBySliceReq, stream pb.B
 	return nil
 }
 
-const topicSemanticsReadUserAgent = "Monkeys-Topic-Semantics-Bot/1.0"
-
-// Skip only the public read used by topic enrichment to verify eligibility.
-func shouldTrackBlogRead(req *pb.BlogReq) bool {
-	return req.GetIsDraft() || req.GetUserAgent() != topicSemanticsReadUserAgent
-}
-
 func (blog *BlogService) GetBlog(ctx context.Context, req *pb.BlogReq) (*anypb.Any, error) {
 	blogId := req.GetBlogId()
 	accountId := req.GetAccountId()
 	isDraft := req.GetIsDraft()
 
-	// Track blog reading activity
-	action := constants.READ_BLOG
-	if isDraft {
-		action = constants.READ_DRAFT
-	}
-	if shouldTrackBlogRead(req) && blog.qConn != nil {
-		go blog.trackBlogActivity(accountId, action, "blog", blogId, req)
+	// Public lookups also serve authorization, previews and metadata. Only a
+	// visible page can emit read_blog via the Gateway's activity endpoint.
+	if isDraft && blog.qConn != nil {
+		go blog.trackBlogActivity(accountId, constants.READ_DRAFT, "blog", blogId, req)
 	}
 
 	blogData, err := blog.osClient.GetBlogByBlogId(ctx, blogId, isDraft)

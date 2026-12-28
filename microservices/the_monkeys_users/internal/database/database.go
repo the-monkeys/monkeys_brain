@@ -103,6 +103,7 @@ type UserDb interface {
 	AdminFlagUser(ctx context.Context, username, flagType, reason string, actor *pb.AdminActor) error
 	AdminUnflagUser(ctx context.Context, username, flagType, reason string, actor *pb.AdminActor) error
 	AdminSuspendUser(ctx context.Context, username, reason string, actor *pb.AdminActor) error
+	AdminActiveUsers(ctx context.Context, req *pb.AdminActiveUsersReq) (*pb.AdminActiveUsersResp, error)
 	AdminUserStats(ctx context.Context) (*pb.AdminUserStatsResp, error)
 	AdminListBlogs(ctx context.Context, q, status string, limit, offset int32) ([]*pb.AdminBlogRow, int32, error)
 	AdminBlogStats(ctx context.Context) (*pb.AdminBlogStatsResp, error)
@@ -1158,7 +1159,7 @@ func (uh *uDBHandler) GetFollowers(username string) ([]models.TheMonkeysUser, er
 func (uh *uDBHandler) GetUsersByAccountIds(accIds []string) ([]models.UserProfileRes, error) {
 	var users []models.UserProfileRes
 	query := `
-		SELECT ua.username, ua.first_name, ua.last_name, 
+		SELECT ua.account_id, ua.username, ua.first_name, ua.last_name,
 		ua.bio, ua.avatar_url, ua.address
 		FROM user_account ua
 		WHERE ua.account_id = ANY($1);
@@ -1172,7 +1173,7 @@ func (uh *uDBHandler) GetUsersByAccountIds(accIds []string) ([]models.UserProfil
 
 	for rows.Next() {
 		var u models.UserProfileRes
-		if err := rows.Scan(&u.Username, &u.FirstName, &u.LastName,
+		if err := rows.Scan(&u.AccountId, &u.Username, &u.FirstName, &u.LastName,
 			&u.Bio, &u.AvatarUrl, &u.Address); err != nil {
 			return nil, err
 		}

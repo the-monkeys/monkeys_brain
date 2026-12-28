@@ -24,6 +24,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	health "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/status"
 
 	activity_pb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_activity/pb"
@@ -32,11 +33,12 @@ import (
 )
 
 type UserServiceClient struct {
-	Client      pb.UserServiceClient
-	ActivityCli activity_pb.ActivityServiceClient
-	ACL         *blogacl.Checker
-	log         *zap.SugaredLogger
-	cache       *searchcache.Cache
+	ActivityHealth health.HealthClient
+	Client         pb.UserServiceClient
+	ActivityCli    activity_pb.ActivityServiceClient
+	ACL            *blogacl.Checker
+	log            *zap.SugaredLogger
+	cache          *searchcache.Cache
 }
 
 func NewUserServiceClient(cfg *config.Config, lg *zap.SugaredLogger) pb.UserServiceClient {
@@ -53,11 +55,11 @@ func RegisterUserRouter(router *gin.Engine, cfg *config.Config, authClient *auth
 	mware := auth.InitAuthMiddleware(authClient, log)
 
 	usc := &UserServiceClient{
-		Client:      NewUserServiceClient(cfg, log),
-		ActivityCli: activity.NewActivityServiceClient(cfg, log),
-		log:         log,
-		cache:       cache,
+		Client: NewUserServiceClient(cfg, log),
+		log:    log,
+		cache:  cache,
 	}
+	usc.ActivityCli, usc.ActivityHealth = activity.NewActivityServiceClient(cfg, log)
 	routes := router.Group("/api/v1/user")
 	routes.GET("/topics", usc.GetAllTopics)
 	routes.GET("/category", usc.GetAllCategories)
@@ -1126,6 +1128,10 @@ func (usc *UserServiceClient) GetActiveUsers(ctx *gin.Context) {
 			// We don't return here to allow the count to be returned even if details fail
 		} else {
 			userDetails = usersResp.Users
+			// Batch IDs are for internal joins. Preserve the public response.
+			for _, user := range userDetails {
+				user.AccountId = ""
+			}
 		}
 	}
 

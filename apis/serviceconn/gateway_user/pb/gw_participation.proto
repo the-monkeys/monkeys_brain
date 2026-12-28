@@ -1,0 +1,62 @@
+syntax = "proto3";
+
+package auth_svc;
+
+option go_package = "./apis/serviceconn/gateway_user/pb";
+
+// Runs on the existing Users server and shares its connection.
+service StaffParticipation {
+  rpc AdminActiveUsers(AdminActiveUsersReq) returns (AdminActiveUsersResp) {}
+}
+
+// Optional staff review is scoped to a single member in this ranking.
+message AdminActiveUsersReq {
+  string period = 1;
+  int64 as_of_ms = 2;
+  repeated AdminEngagedRead reads = 3;
+  string review_account = 4;
+  int32 offset = 5;
+}
+message AdminEngagedRead {
+  string account_id = 1;
+  string item = 2;
+  string kind = 3;
+  string day = 4;
+  int64 first_ms = 5;
+  int32 longest_ms = 6;
+  int32 occurrences = 7;
+}
+message AdminActiveUsersResp {
+  int32 total = 1;
+  repeated AdminActiveMember members = 2;
+  repeated AdminActivityEntry entries = 3;
+}
+message AdminActivityEntry {
+  string day = 1;
+  string clock = 2;
+  string kind = 3;
+  string item = 4;
+  string title = 5;
+  int32 points = 6;
+  int32 longest_ms = 7;
+  int32 occurrences = 8;
+  // Internal join key for the first scored reply. Cleared by Gateway.
+  string reply_ref = 9;
+}
+message AdminActiveMember {
+  int32 rank = 1;
+  string username = 2;
+  string name = 3;
+  int32 days = 4;
+  int32 points = 5;
+  int32 articles_read = 6;
+  int32 discussions_read = 7;
+  int32 posts = 8;
+  int32 replies = 9;
+  int32 community = 10;
+  bool email_verified = 11;
+  int32 tied = 12;
+  string account_id = 13;
+  // Other ranked account ID to count of distinct synchronized items.
+  map<string, int32> activity_matches = 14;
+}

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"net"
 
@@ -40,22 +39,11 @@ func main() {
 	}
 
 	host := fmt.Sprintf("%s:%d", cfg.Microservices.TheMonkeysActivity, cfg.Microservices.ActivityPort)
-	// Bind to all interfaces for health checks to work
-	listenAddr := fmt.Sprintf("0.0.0.0:%d", cfg.Microservices.ActivityPort)
-	lis, err := net.Listen("tcp", listenAddr)
-	if err != nil {
-		log.Fatalw("activity service cannot listen", "address", listenAddr, "error", err)
-	}
-
 	// Initialize Elasticsearch database
 	db, err := database.NewActivityDB(cfg, log)
 	if err != nil {
 		log.Fatalw("failed to initialize activity database", "error", err)
 	}
-
-	// Start IP Resolver background routine
-	log.Infow("starting IP resolver background routine")
-	db.StartIPResolver(context.Background())
 
 	// Initialize RabbitMQ connection using the standard reconnect method
 	log.Infow("connecting to RabbitMQ for activity tracking")
@@ -64,6 +52,13 @@ func main() {
 	// Start the activity consumer using the same pattern as users service
 	log.Infow("starting activity consumer")
 	go messaging.ConsumeActivityMessages(qConn, cfg, log, db)
+
+	// Accept connections only after dependency initialization.
+	listenAddr := fmt.Sprintf("0.0.0.0:%d", cfg.Microservices.ActivityPort)
+	lis, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		log.Fatalw("activity service cannot listen", "address", listenAddr, "error", err)
+	}
 
 	grpcServer := grpc.NewServer()
 

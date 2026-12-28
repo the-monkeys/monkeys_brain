@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"github.com/the-monkeys/the_monkeys/common/analytics"
+	"strings"
 	"time"
 
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_activity/pb"
@@ -198,6 +200,44 @@ func (s *ActivityServiceServer) GetContentAnalytics(ctx context.Context, req *pb
 		"content_id", req.GetContentId(),
 		"content_type", req.GetContentType(),
 	)
+
+	switch req.GetContentType() {
+	case "staff_article_activity", "staff_article_readers", "staff_article_opens", "staff_referrals", "staff_active_users", "staff_review_opens", "staff_action_places",
+		"staff_discussion_activity", "staff_discussion_readers", "staff_discussion_opens":
+		scope := analytics.Article
+		if strings.HasPrefix(req.GetContentType(), "staff_discussion_") {
+			scope = analytics.Discussion
+		}
+		report := s.db.ReadReport(scope)
+		var data map[string]any
+		var err error
+		switch req.GetContentType() {
+		case "staff_action_places":
+			data, err = s.db.ActionPlaces(ctx, req.GetTimeRange())
+		case "staff_review_opens":
+			data, err = report.ReviewOpens(ctx, req.GetAuthorId(), req.GetContentId())
+		case "staff_active_users":
+			data, err = s.db.ActiveReads(ctx, req.GetTimeRange(), req.GetAuthorId(), time.Now())
+		case "staff_referrals":
+			data, err = s.db.ReferralReport(ctx, req.GetTimeRange(), req.GetContentId(), req.GetAuthorId())
+		case "staff_article_opens", "staff_discussion_opens":
+			data, err = report.StaffOpens(ctx, req.GetContentId(), req.GetOffset())
+		case "staff_article_readers", "staff_discussion_readers":
+			// The existing account selector is the reader for this staff-only request.
+			data, err = report.StaffReaders(ctx, req.GetTimeRange(), req.GetContentId(), req.GetAuthorId())
+		default:
+			data, err = report.StaffActivity(ctx, req.GetTimeRange(), req.GetContentId())
+		}
+		if err != nil {
+			s.logger.Errorw("staff activity unavailable", "error", err)
+			return &pb.GetContentAnalyticsResponse{StatusCode: 503}, nil
+		}
+		summary, err := structpb.NewStruct(data)
+		if err != nil {
+			return nil, err
+		}
+		return &pb.GetContentAnalyticsResponse{StatusCode: 200, AnalyticsSummary: summary}, nil
+	}
 
 	if req.GetContentType() == "blog" && req.GetContentId() != "" {
 		analytics, err := s.db.GetBlogAnalytics(ctx, req.GetContentId(), req.GetTimeRange())
