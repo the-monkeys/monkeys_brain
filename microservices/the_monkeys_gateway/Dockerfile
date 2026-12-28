@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOMAXPROCS=1 go build \
     -ldflags='-w -s -extldflags "-static"' \
-    -o gateway-service ./microservices/the_monkeys_gateway/main.go
+    -o gateway-service ./microservices/the_monkeys_gateway
 
 # Production stage - using minimal alpine
 FROM alpine:3.19
