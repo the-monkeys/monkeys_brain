@@ -1158,7 +1158,7 @@ func (uh *uDBHandler) GetFollowers(username string) ([]models.TheMonkeysUser, er
 func (uh *uDBHandler) GetUsersByAccountIds(accIds []string) ([]models.UserProfileRes, error) {
 	var users []models.UserProfileRes
 	query := `
-		SELECT ua.username, ua.first_name, ua.last_name, 
+		SELECT ua.account_id, ua.username, ua.first_name, ua.last_name,
 		ua.bio, ua.avatar_url, ua.address
 		FROM user_account ua
 		WHERE ua.account_id = ANY($1);
@@ -1172,7 +1172,7 @@ func (uh *uDBHandler) GetUsersByAccountIds(accIds []string) ([]models.UserProfil
 
 	for rows.Next() {
 		var u models.UserProfileRes
-		if err := rows.Scan(&u.Username, &u.FirstName, &u.LastName,
+		if err := rows.Scan(&u.AccountId, &u.Username, &u.FirstName, &u.LastName,
 			&u.Bio, &u.AvatarUrl, &u.Address); err != nil {
 			return nil, err
 		}

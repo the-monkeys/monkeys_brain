@@ -40,7 +40,15 @@ func TestReadReceipt(t *testing.T) {
 	}
 	c.Set("accountId", "")
 	input.Diagnostics = true
+	input.Source = "https://example.com/private"
+	if checked, _ := svc.validateRead(c, "a", input, tick); checked.ClientInfo.UtmSource != "" {
+		t.Fatal("raw URL sent to Activity")
+	}
+	input.Source = "Social"
 	retry, ok := svc.validateRead(c, "a", input, tick)
+	if retry.ClientInfo.UtmSource != "Social" {
+		t.Fatal("missing source category")
+	}
 	if !ok || retry.ClientInfo.SessionId != req.ClientInfo.SessionId || retry.ClientInfo.Os != "Android 13" || retry.ClientInfo.IpAddress != "172.35.4.0" {
 		t.Fatal("diagnostics/retry")
 	}

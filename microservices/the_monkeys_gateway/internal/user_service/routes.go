@@ -1128,6 +1128,10 @@ func (usc *UserServiceClient) GetActiveUsers(ctx *gin.Context) {
 			// We don't return here to allow the count to be returned even if details fail
 		} else {
 			userDetails = usersResp.Users
+			// Batch IDs are for internal joins. Preserve the public response.
+			for _, user := range userDetails {
+				user.AccountId = ""
+			}
 		}
 	}
 

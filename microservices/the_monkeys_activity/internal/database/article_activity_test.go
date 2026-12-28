@@ -31,10 +31,10 @@ func TestReadRetriesStayInOneMonthlyDocument(t *testing.T) {
 			if err = json.Unmarshal(data, &doc); err != nil {
 				t.Fatal(err)
 			}
-			if written == 1 && (doc["network_prefix"] != nil || doc["platform"] != nil) {
+			if written == 1 && (doc["network_prefix"] != nil || doc["platform"] != nil || doc["traffic_source"] != nil) {
 				t.Fatal("unexpected diagnostics without opt-in")
 			}
-			if written == 2 && (doc["network_prefix"] != "172.8.1.0" || doc["platform"] != "PLATFORM_WEB") {
+			if written == 2 && (doc["network_prefix"] != "172.8.1.0" || doc["platform"] != "PLATFORM_WEB" || doc["traffic_source"] != "Search") {
 				t.Fatal("missing masked diagnostics")
 			}
 			if doc["referrer"] != nil || doc["action"] != "read_blog" || strings.Contains(string(data), "never-store") || strings.Contains(string(data), "172.8.1.42") {
@@ -54,6 +54,7 @@ func TestReadRetriesStayInOneMonthlyDocument(t *testing.T) {
 		t.Fatal("unverified read indexed")
 	}
 	req.SessionId = "r1-202612312330-" + strings.Repeat("a", 22)
+	req.ClientInfo.UtmSource = "Search"
 	for i := 0; i < 2; i++ {
 		if i == 1 {
 			req.ClientInfo.Connection, req.ClientInfo.IpAddress = "public", "172.8.1.42"

@@ -560,6 +560,9 @@ func (db *ActivityDB) saveToRegularIndex(ctx context.Context, req *pb.TrackActiv
 			"browser_version": clientInfo.GetBrowserVersion(),
 		}
 		doc["network_scope"] = clientInfo.GetConnection()
+		if source := analytics.TrafficSource(clientInfo.GetUtmSource()); source != "" && clientInfo.GetConnection() != "" && req.GetAction() == "read_blog" {
+			doc["traffic_source"] = source
+		}
 		if scope, network := analytics.Network(clientInfo.GetIpAddress()); scope == "public" {
 			doc["network_prefix"] = network
 		}

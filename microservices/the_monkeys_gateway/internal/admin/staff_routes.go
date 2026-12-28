@@ -12,6 +12,8 @@ func registerStaffRoutes(staff *gin.RouterGroup, asc *AdminServiceClient, log *z
 	guard := func(permission string) gin.HandlerFunc { return RequirePermission(log, permission) }
 	staff.GET("/session", guard(staffaccess.Access), asc.StaffSession)
 	staff.GET("/activity", guard(staffaccess.ActivityRead), asc.GetArticleActivity)
+	staff.GET("/activity/readers", guard(staffaccess.ActivityRead), guard(staffaccess.UsersRead), asc.GetActiveReaders)
+	staff.GET("/activity/readers/search", guard(staffaccess.ActivityRead), guard(staffaccess.UsersRead), asc.SearchReaders)
 	staff.GET("/stats", guard(staffaccess.OverviewRead), asc.GetStats)
 	staff.GET("/payments/events", guard(staffaccess.PaymentsRead), asc.ListEventPayments)
 	staff.GET("/payments/events/:slug", guard(staffaccess.PaymentsRead), asc.GetEventPayments)

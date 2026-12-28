@@ -30,6 +30,15 @@ func Network(raw string) (scope, prefix string) {
 	return "public", netip.PrefixFrom(ip, bits).Masked().Addr().String()
 }
 
+// TrafficSource admits a fixed category only, never a referrer string or URL.
+func TrafficSource(category string) string {
+	switch category {
+	case "Monkeys", "Search", "Social", "Other site", "Direct or unknown":
+		return category
+	}
+	return ""
+}
+
 var osMajor = regexp.MustCompile(`(?i)(?:CPU (?:iPhone )?OS |Android |Windows NT |Mac OS X )([0-9]{1,3})`)
 var browserMajor = regexp.MustCompile(`(Edg(?:A|iOS)?|OPR|Firefox|FxiOS|CriOS|Chrome|Version)/([0-9]{1,3})`)
 

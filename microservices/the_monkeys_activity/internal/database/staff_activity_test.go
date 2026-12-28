@@ -82,3 +82,37 @@ func TestStaffArticleBreakdown(t *testing.T) {
 		}
 	}
 }
+
+func TestStaffReaders(t *testing.T) {
+	account := "user123"
+	client, err := elasticsearch.NewClient(elasticsearch.Config{Addresses: []string{"http://offline.invalid"}, DisableRetry: true, Transport: homepageActivityTransport(func(r *http.Request) (*http.Response, error) {
+		raw, _ := io.ReadAll(r.Body)
+		for _, want := range []string{`"resource_id.keyword":"abc"`, `"account_id.keyword":"user123"`, `"size":0`, `"exclude":""`, `"gte":10000`, `"order":[{"engaged":"desc"},{"opens":"desc"},{"_key":"asc"}]`} {
+			if !strings.Contains(string(raw), want) {
+				t.Error(want)
+			}
+		}
+		if strings.Contains(string(raw), "client_info") {
+			t.Error("diagnostics requested for an account")
+		}
+		data := `{"timed_out":false,"_shards":{"failed":0},"aggregations":{"accounts":{"buckets":[{"key":"` + account + `","opens":{"doc_count":3},"timed":{"doc_count":2,"ms":{"value":15000}},"engaged":{"doc_count":1}}]}}}`
+		return &http.Response{StatusCode: 200, Header: http.Header{"X-Elastic-Product": {"Elasticsearch"}}, Body: io.NopCloser(strings.NewReader(data))}, nil
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := ActivityDB{client: client}
+	data, err := db.StaffReaders(context.Background(), "30d", "abc", account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := data["readers"].([]any)[0].(map[string]any)
+	if row["opens"] != int64(3) || row["engaged"] != int64(1) || row["total_ms"] != float64(15000) {
+		t.Fatal(row)
+	}
+	for _, account = range []string{"", "different"} {
+		if _, err = db.StaffReaders(context.Background(), "30d", "abc", "user123"); err == nil {
+			t.Fatal("accepted wrong account")
+		}
+	}
+}

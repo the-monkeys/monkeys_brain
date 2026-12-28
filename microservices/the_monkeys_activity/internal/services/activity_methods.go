@@ -199,8 +199,15 @@ func (s *ActivityServiceServer) GetContentAnalytics(ctx context.Context, req *pb
 		"content_type", req.GetContentType(),
 	)
 
-	if req.GetContentType() == "staff_article_activity" {
-		data, err := s.db.StaffActivity(ctx, req.GetTimeRange(), req.GetContentId())
+	if req.GetContentType() == "staff_article_activity" || req.GetContentType() == "staff_article_readers" {
+		var data map[string]any
+		var err error
+		if req.GetContentType() == "staff_article_readers" {
+			// The existing account selector is the reader for this staff-only request.
+			data, err = s.db.StaffReaders(ctx, req.GetTimeRange(), req.GetContentId(), req.GetAuthorId())
+		} else {
+			data, err = s.db.StaffActivity(ctx, req.GetTimeRange(), req.GetContentId())
+		}
 		if err != nil {
 			s.logger.Errorw("staff article activity unavailable", "error", err)
 			return &pb.GetContentAnalyticsResponse{StatusCode: 503}, nil

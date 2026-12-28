@@ -9,16 +9,49 @@ import (
 	"github.com/the-monkeys/the_monkeys/common/analytics"
 )
 
-// Only read bounded aggregates of receipt-backed events. Never return hits or
-// group by a visitor, session, IP address or account.
+type readAgg = map[string]any
+
+// Both reports use identical receipt, article and time boundaries, without hits.
+func (db *ActivityDB) staffReads(ctx context.Context, window, articleID, accountID string, aggs readAgg, output any) error {
+	switch window {
+	case "24h", "7d", "30d":
+	default:
+		return fmt.Errorf("unsupported activity range")
+	}
+	filters := []readAgg{
+		{"range": readAgg{"@timestamp": readAgg{"gte": "now-" + window, "lte": "now"}}},
+		{"prefix": readAgg{"session_id.keyword": "r1-"}},
+		{"terms": readAgg{"action.keyword": []string{"read_blog", "read_duration"}}},
+	}
+	if articleID != "" {
+		filters = append(filters, readAgg{"term": readAgg{"resource_id.keyword": articleID}})
+	}
+	if accountID != "" {
+		filters = append(filters, readAgg{"term": readAgg{"account_id.keyword": accountID}})
+	}
+	query := readAgg{"size": 0, "track_total_hits": false, "timeout": "4s", "query": readAgg{"bool": readAgg{"filter": filters}}, "aggs": aggs}
+	// Exclude legacy daily shards but keep all months for delayed receipt delivery.
+	indices := ActivityEventIndex + "_*,-" + ActivityEventIndex + "_*-*-*"
+	res, err := db.performSearch(ctx, indices, query)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	result := struct {
+		Timeout      json.RawMessage `json:"timed_out"`
+		Shards       json.RawMessage `json:"_shards"`
+		Aggregations any
+	}{Aggregations: output}
+	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
+		return err
+	}
+	return validateActivitySearch(result.Timeout, result.Shards)
+}
+
 func (db *ActivityDB) StaffActivity(ctx context.Context, window, articleID string) (map[string]any, error) {
 	interval := "1d"
-	switch window {
-	case "24h":
+	if window == "24h" {
 		interval = "1h"
-	case "7d", "30d":
-	default:
-		return nil, fmt.Errorf("unsupported activity range")
 	}
 	type obj = map[string]any
 	terms := func(field string) obj {
@@ -27,14 +60,9 @@ func (db *ActivityDB) StaffActivity(ctx context.Context, window, articleID strin
 	filter := func(action string, aggs obj) obj {
 		return obj{"filter": obj{"term": obj{"action.keyword": action}}, "aggs": aggs}
 	}
-	filters := []obj{
-		{"range": obj{"@timestamp": obj{"gte": "now-" + window, "lte": "now"}}},
-		{"prefix": obj{"session_id.keyword": "r1-"}},
-		{"terms": obj{"action.keyword": []string{"read_blog", "read_duration"}}},
-	}
 	readers := obj{"cardinality": obj{"field": "client_info.visitor_id.keyword"}}
 	signed := obj{"bool": obj{"filter": obj{"exists": obj{"field": "account_id.keyword"}}, "must_not": obj{"term": obj{"account_id.keyword": ""}}}}
-	details := obj{"browsers": terms("client_info.browser"), "systems": terms("client_info.os"), "devices": terms("client_info.device_type")}
+	details := obj{"browsers": terms("client_info.browser"), "systems": terms("client_info.os"), "devices": terms("client_info.device_type"), "sources": terms("traffic_source")}
 	diagnostics := obj{"filter": obj{"terms": obj{"network_scope.keyword": []string{"public", "local", "private", "loopback"}}}, "aggs": details}
 	opens := obj{
 		"readers": readers, "signed": obj{"filter": signed}, "diagnostics": diagnostics,
@@ -43,7 +71,6 @@ func (db *ActivityDB) StaffActivity(ctx context.Context, window, articleID strin
 	if articleID == "" {
 		opens["articles"] = terms("resource_id")
 	} else {
-		filters = append(filters, obj{"term": obj{"resource_id.keyword": articleID}})
 		details["networks"] = terms("network_scope")
 		for key, field := range map[string]string{"browsers": "browser", "systems": "os"} {
 			details[key].(obj)["aggs"] = obj{"versions": terms("client_info." + field + "_version")}
@@ -59,25 +86,13 @@ func (db *ActivityDB) StaffActivity(ctx context.Context, window, articleID strin
 		}
 		opens["public"] = obj{"filter": obj{"term": obj{"network_scope.keyword": "public"}}, "aggs": geo}
 	}
-	query := obj{
-		"size": 0, "track_total_hits": false, "timeout": "4s",
-		"query": obj{"bool": obj{"filter": filters}},
-		"aggs": obj{
-			"opens": filter("read_blog", opens),
-			"durations": filter("read_duration", obj{
-				"engaged": obj{"filter": obj{"range": obj{"duration_ms": obj{"gte": 10000}}}},
-				"average": obj{"avg": obj{"field": "duration_ms"}},
-			}),
-		},
+	aggs := obj{
+		"opens": filter("read_blog", opens),
+		"durations": filter("read_duration", obj{
+			"engaged": obj{"filter": obj{"range": obj{"duration_ms": obj{"gte": 10000}}}},
+			"average": obj{"avg": obj{"field": "duration_ms"}},
+		}),
 	}
-	// Receipt-backed reads started with the monthly writer. Exclude legacy
-	// YYYY-MM-DD shards but keep every month for delayed receipt delivery.
-	indices := ActivityEventIndex + "_*,-" + ActivityEventIndex + "_*-*-*"
-	res, err := db.performSearch(ctx, indices, query)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
 	type count struct {
 		N int64 `json:"doc_count"`
 	}
@@ -98,7 +113,7 @@ func (db *ActivityDB) StaffActivity(ctx context.Context, window, articleID strin
 	}
 	type diagnosticCounts struct {
 		count
-		Browsers, Systems, Devices, Networks series
+		Browsers, Systems, Devices, Networks, Sources series
 	}
 	type audience struct {
 		count
@@ -106,31 +121,24 @@ func (db *ActivityDB) StaffActivity(ctx context.Context, window, articleID strin
 		Diagnostics diagnosticCounts
 	}
 	var result struct {
-		Timeout      json.RawMessage `json:"timed_out"`
-		Shards       json.RawMessage `json:"_shards"`
-		Aggregations struct {
-			Opens *struct {
-				count
-				Readers            distinct
-				Signed, Guest      audience
-				Articles, Timeline series
-				Diagnostics        diagnosticCounts
-				Public             struct{ Countries, Cities, Prefixes series }
-			}
-			Durations *struct {
-				count
-				Engaged count
-				Average struct{ Value *float64 }
-			}
+		Opens *struct {
+			count
+			Readers            distinct
+			Signed, Guest      audience
+			Articles, Timeline series
+			Diagnostics        diagnosticCounts
+			Public             struct{ Countries, Cities, Prefixes series }
+		}
+		Durations *struct {
+			count
+			Engaged count
+			Average struct{ Value *float64 }
 		}
 	}
-	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
+	if err := db.staffReads(ctx, window, articleID, "", aggs, &result); err != nil {
 		return nil, err
 	}
-	if err := validateActivitySearch(result.Timeout, result.Shards); err != nil {
-		return nil, err
-	}
-	o, d := result.Aggregations.Opens, result.Aggregations.Durations
+	o, d := result.Opens, result.Durations
 	if o == nil || d == nil {
 		return nil, fmt.Errorf("missing activity aggregates")
 	}
@@ -162,7 +170,7 @@ func (db *ActivityDB) StaffActivity(ctx context.Context, window, articleID strin
 		avg = *d.Average.Value
 	}
 	summary := func(dc diagnosticCounts) obj {
-		return obj{"shared": dc.N, "browsers": rows(dc.Browsers), "systems": rows(dc.Systems), "devices": rows(dc.Devices), "networks": rows(dc.Networks)}
+		return obj{"shared": dc.N, "browsers": rows(dc.Browsers), "systems": rows(dc.Systems), "devices": rows(dc.Devices), "networks": rows(dc.Networks), "sources": rows(dc.Sources)}
 	}
 	data := summary(o.Diagnostics)
 	data["opens"], data["signed"], data["readers"] = o.N, o.Signed.N, o.Readers.Value

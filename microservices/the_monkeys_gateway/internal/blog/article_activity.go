@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_blog/pb"
+	"github.com/the-monkeys/the_monkeys/common/analytics"
 	"github.com/the-monkeys/the_monkeys/constants"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/utils"
 )
@@ -46,6 +47,7 @@ func (asc *BlogServiceClient) issueRead(ctx *gin.Context, id string, now time.Ti
 }
 
 type reading struct {
+	Source      string `json:"source"`
 	Diagnostics bool   `json:"diagnostics"`
 	Receipt     string `json:"read_receipt"`
 	Type        string `json:"interaction_type"`
@@ -92,6 +94,9 @@ func (asc *BlogServiceClient) validateRead(ctx *gin.Context, id string, input re
 	// including requests retried by the queue or sent from parallel tabs.
 	window := start.UTC().Truncate(readWindow).Format("200601021504")
 	client := info.Article(input.Diagnostics && action == constants.READ_BLOG)
+	if input.Diagnostics && action == constants.READ_BLOG {
+		client.UtmSource = analytics.TrafficSource(input.Source)
+	}
 	client.SessionId = "r1-" + window + "-" + asc.readMAC("session", window, id, alias)
 	client.VisitorId = alias
 	return &pb.TrackInteractionReq{BlogId: id, AccountId: account, InteractionType: action, DurationMs: input.Duration, ClientInfo: client}, true
