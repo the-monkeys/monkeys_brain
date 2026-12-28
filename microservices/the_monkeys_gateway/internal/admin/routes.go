@@ -28,14 +28,15 @@ import (
 )
 
 type AdminServiceClient struct {
-	ReadDetails *readdetail.Store
-	Activity    activitypb.ActivityServiceClient
-	Moderation  moderationpb.ModerationServiceClient
-	Client      userpb.UserServiceClient
-	Events      pb.EventServiceClient
-	Blogs       blogpb.BlogServiceClient
-	Groups      grouppb.GroupServiceClient
-	logger      *zap.SugaredLogger
+	DiscussionStats func(context.Context, string) (int32, int32, bool)
+	ReadDetails     *readdetail.Store
+	Activity        activitypb.ActivityServiceClient
+	Moderation      moderationpb.ModerationServiceClient
+	Client          userpb.UserServiceClient
+	Events          pb.EventServiceClient
+	Blogs           blogpb.BlogServiceClient
+	Groups          grouppb.GroupServiceClient
+	logger          *zap.SugaredLogger
 }
 
 func NewAdminServiceClient(cfg *config.Config, log *zap.SugaredLogger) userpb.UserServiceClient {

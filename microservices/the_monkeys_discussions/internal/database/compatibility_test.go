@@ -34,14 +34,14 @@ func compatibilityPostRows(when time.Time, p compatibilityPost) *sqlmock.Rows {
 	rows := sqlmock.NewRows([]string{
 		"public_id", "body", "status", "reply_count", "like_count", "created_at", "edited_until",
 		"username", "gone", "slug", "visibility", "group_status", "self", "staff", "member", "liked", "files",
-		"audience", "group_name",
+		"audience", "group_name", "has_poll",
 	})
 	if p.missing {
 		return rows
 	}
 	return rows.AddRow("post1", p.body, p.status, int32(0), int32(0), when, when.Add(15*time.Minute),
 		"ada", false, p.slug, p.visibility, p.groupStatus, p.self, p.staff, p.member, false,
-		[]byte(files), p.audience, "Tea")
+		[]byte(files), p.audience, "Tea", false)
 }
 
 func TestEditDiscussionHidesUnreadablePosts(t *testing.T) {

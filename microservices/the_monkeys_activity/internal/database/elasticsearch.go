@@ -516,12 +516,16 @@ func (db *ActivityDB) saveToRegularIndex(ctx context.Context, req *pb.TrackActiv
 	now := time.Now().UTC()
 	indexMonth := now.Format("2006-01")
 	activityID := fmt.Sprintf("activity_%d_%s", now.UnixNano(), req.GetUserId())
-	reading := req.GetAction() == "read_blog" || req.GetAction() == "read_duration"
+	scope := analytics.Article
+	if analytics.Discussion.IsRead(req.GetAction()) {
+		scope = analytics.Discussion
+	}
+	reading := scope.IsRead(req.GetAction())
 	if reading {
 		session := req.GetSessionId()
 		// Only Gateway-issued sessions can enter the read aggregates. Retries
 		// must target the same document even across a UTC month boundary.
-		if len(session) != 38 || !strings.HasPrefix(session, "r1-") || session[15] != '-' || req.GetResourceId() == "" {
+		if len(session) != 38 || !strings.HasPrefix(session, scope.Prefix) || session[15] != '-' || req.GetResourceId() == "" {
 			return "", nil
 		}
 		bucket, err := time.Parse("200601021504", session[3:15])
@@ -560,7 +564,7 @@ func (db *ActivityDB) saveToRegularIndex(ctx context.Context, req *pb.TrackActiv
 			"browser_version": clientInfo.GetBrowserVersion(),
 		}
 		doc["network_scope"] = clientInfo.GetConnection()
-		if source := analytics.TrafficSource(clientInfo.GetUtmSource()); source != "" && clientInfo.GetConnection() != "" && req.GetAction() == "read_blog" {
+		if source := analytics.TrafficSource(clientInfo.GetUtmSource()); source != "" && clientInfo.GetConnection() != "" && req.GetAction() == scope.Open {
 			doc["traffic_source"] = source
 		}
 		if scope, network := analytics.Network(clientInfo.GetIpAddress()); scope == "public" {
@@ -669,7 +673,7 @@ func (db *ActivityDB) saveToRegularIndex(ctx context.Context, req *pb.TrackActiv
 	// Preserve the historical wildcard and .keyword mappings. Rely on normal
 	// segment refresh rather than forcing a refresh for every activity.
 	index := ActivityEventIndex + "_" + indexMonth
-	duration := req.GetAction() == "read_duration"
+	duration := req.GetAction() == scope.Duration
 	if duration {
 		// A tab may hide and resume many times. All reports carry cumulative
 		// visible time, so an old retry must neither add to nor shorten the total.

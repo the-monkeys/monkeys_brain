@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"github.com/the-monkeys/the_monkeys/common/analytics"
+	"strings"
 	"time"
 
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_activity/pb"
@@ -200,22 +202,28 @@ func (s *ActivityServiceServer) GetContentAnalytics(ctx context.Context, req *pb
 	)
 
 	switch req.GetContentType() {
-	case "staff_article_activity", "staff_article_readers", "staff_article_opens", "staff_referrals":
+	case "staff_article_activity", "staff_article_readers", "staff_article_opens", "staff_referrals",
+		"staff_discussion_activity", "staff_discussion_readers", "staff_discussion_opens":
+		scope := analytics.Article
+		if strings.HasPrefix(req.GetContentType(), "staff_discussion_") {
+			scope = analytics.Discussion
+		}
+		report := s.db.ReadReport(scope)
 		var data map[string]any
 		var err error
 		switch req.GetContentType() {
 		case "staff_referrals":
 			data, err = s.db.ReferralReport(ctx, req.GetTimeRange(), req.GetContentId(), req.GetAuthorId())
-		case "staff_article_opens":
-			data, err = s.db.StaffOpens(ctx, req.GetContentId(), req.GetOffset())
-		case "staff_article_readers":
+		case "staff_article_opens", "staff_discussion_opens":
+			data, err = report.StaffOpens(ctx, req.GetContentId(), req.GetOffset())
+		case "staff_article_readers", "staff_discussion_readers":
 			// The existing account selector is the reader for this staff-only request.
-			data, err = s.db.StaffReaders(ctx, req.GetTimeRange(), req.GetContentId(), req.GetAuthorId())
+			data, err = report.StaffReaders(ctx, req.GetTimeRange(), req.GetContentId(), req.GetAuthorId())
 		default:
-			data, err = s.db.StaffActivity(ctx, req.GetTimeRange(), req.GetContentId())
+			data, err = report.StaffActivity(ctx, req.GetTimeRange(), req.GetContentId())
 		}
 		if err != nil {
-			s.logger.Errorw("staff article activity unavailable", "error", err)
+			s.logger.Errorw("staff activity unavailable", "error", err)
 			return &pb.GetContentAnalyticsResponse{StatusCode: 503}, nil
 		}
 		summary, err := structpb.NewStruct(data)

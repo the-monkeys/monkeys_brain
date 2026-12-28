@@ -24,6 +24,19 @@ message DiscussionReply {
     google.protobuf.Timestamp created_at = 7;
 }
 
+message PollOption {
+    int32 position = 1;
+    string label = 2;
+    int32 votes = 3;
+    bool selected = 4;
+}
+
+message VoteDiscussionReq {
+    string account_id = 1;
+    string public_id = 2;
+    int32 position = 3;
+}
+
 message Discussion {
     string public_id = 1;
     string body = 2;
@@ -39,6 +52,7 @@ message Discussion {
     repeated DiscussionFile files = 12;
     repeated DiscussionReply replies = 13;
     string audience = 14;
+    repeated PollOption poll = 15;
 }
 
 message CreateDiscussionReq {
@@ -47,6 +61,7 @@ message CreateDiscussionReq {
     string body = 3;
     repeated DiscussionFile files = 4;
     string audience = 5;
+    repeated string poll_options = 6;
 }
 
 message DiscussionResp {
@@ -112,4 +127,8 @@ service DiscussionService {
     rpc EditDiscussion(EditDiscussionReq) returns (DiscussionResp);
     rpc DeleteDiscussion(DiscussionActionReq) returns (DiscussionResp);
     rpc PublicDiscussionCatalog(PublicDiscussionCatalogReq) returns (PublicDiscussionCatalogResp);
+    // Dedicated method fails closed on services that predate polls.
+    rpc CreatePoll(CreateDiscussionReq) returns (DiscussionResp);
+    rpc VoteDiscussion(VoteDiscussionReq) returns (DiscussionResp);
+    rpc DiscussionSummary(DiscussionActionReq) returns (DiscussionResp);
 }

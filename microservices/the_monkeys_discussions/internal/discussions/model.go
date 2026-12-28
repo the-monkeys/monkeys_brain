@@ -4,11 +4,12 @@ import "time"
 
 // CreateInput is a new site post when GroupSlug is empty, otherwise a group post.
 type CreateInput struct {
-	AccountID string
-	GroupSlug string
-	Body      string
-	Audience  string
-	Files     []File
+	AccountID   string
+	GroupSlug   string
+	Body        string
+	Audience    string
+	Files       []File
+	PollOptions []string
 }
 
 // ListInput pages a feed. An empty GroupSlug is the public site feed.
@@ -30,6 +31,8 @@ type ReplyInput struct {
 
 // Post is a discussion row prepared for the API. Username is joined at read time.
 type Post struct {
+	HasPoll        bool
+	Poll           []PollOption
 	PublicID       string
 	Body           string
 	Status         string
@@ -65,4 +68,11 @@ func VisibleBody(body, status string, authorOrStaff bool) string {
 		return body
 	}
 	return ""
+}
+
+type PollOption struct {
+	Position int32
+	Label    string
+	Votes    int32
+	Selected bool
 }

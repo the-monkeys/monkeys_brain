@@ -97,6 +97,13 @@ func (db *discussionDB) CreateDiscussion(ctx context.Context, in discussions.Cre
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 
+	var options []string
+	if in.PollOptions != nil {
+		options, err = discussions.ValidatePoll(body, in.PollOptions)
+		if err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
+	}
 	var post *discussions.Post
 	err = db.inTx(ctx, func(tx *sql.Tx) error {
 		authorID, err := resolveAccount(ctx, tx, in.AccountID)
@@ -125,8 +132,22 @@ func (db *discussionDB) CreateDiscussion(ctx context.Context, in discussions.Cre
 		if err != nil {
 			return err
 		}
+		if len(options) > 0 {
+			_, err = tx.ExecContext(ctx, `INSERT INTO discussion_poll_options(post_id,position,label)
+         SELECT p.id, opt.n, opt.label FROM discussion_posts p
+         CROSS JOIN unnest($2::text[]) WITH ORDINALITY AS opt(label,n) WHERE p.public_id=$1`, publicID, options)
+			if err != nil {
+				return status.Error(codes.Internal, "could not create poll")
+			}
+		}
 		post, err = loadDiscussion(ctx, tx, in.AccountID, publicID)
-		return err
+		if err != nil {
+			return err
+		}
+		for i, label := range options {
+			post.Poll = append(post.Poll, discussions.PollOption{Position: int32(i + 1), Label: label})
+		}
+		return nil
 	})
 	return post, err
 }
@@ -259,7 +280,11 @@ func (db *discussionDB) listDiscussionFeed(ctx context.Context, in discussions.L
 		return nil, status.Error(codes.Internal, "could not load the feed")
 	}
 	defer rows.Close()
-	return scanPosts(rows, false)
+	posts, err := scanPosts(rows, false)
+	if err != nil {
+		return nil, err
+	}
+	return posts, loadPolls(ctx, db.db, in.AccountID, posts)
 }
 
 func (db *discussionDB) GetDiscussion(ctx context.Context, accountID, publicID string) (*discussions.Post, error) {
@@ -272,7 +297,7 @@ func (db *discussionDB) GetDiscussion(ctx context.Context, accountID, publicID s
 		return nil, err
 	}
 	post.Replies = replies
-	return post, nil
+	return post, loadPolls(ctx, db.db, accountID, []*discussions.Post{post})
 }
 
 func (db *discussionDB) ReplyToDiscussion(ctx context.Context, in discussions.ReplyInput) (*discussions.Reply, error) {
@@ -399,8 +424,12 @@ func (db *discussionDB) EditDiscussion(ctx context.Context, accountID, publicID,
 			return err
 		}
 		// Apply read privacy before validation or ownership errors can reveal a post.
-		if _, err := loadDiscussion(ctx, tx, accountID, publicID); err != nil {
+		current, err := loadDiscussion(ctx, tx, accountID, publicID)
+		if err != nil {
 			return err
+		}
+		if current.HasPoll {
+			return status.Error(codes.FailedPrecondition, "Published polls cannot be edited.")
 		}
 		var fileCount int
 		if err = tx.QueryRowContext(ctx, `
@@ -548,7 +577,8 @@ SELECT p.public_id, p.body, p.status, p.reply_count, p.like_count,
            FROM discussion_files f WHERE f.post_id = p.id
        ), '[]'::json),
        p.audience,
-       COALESCE(g.name, '')
+       COALESCE(g.name, ''),
+       EXISTS (SELECT 1 FROM discussion_poll_options po WHERE po.post_id=p.id)
 FROM discussion_posts p
 LEFT JOIN user_account ua ON ua.id = p.author_id
 LEFT JOIN groups g ON g.id = p.group_id
@@ -589,7 +619,7 @@ func scanPosts(rows *sql.Rows, enforceRead bool) ([]*discussions.Post, error) {
 			&p.CreatedAt, &p.EditedUntil,
 			&p.AuthorUsername, &p.AuthorGone, &p.GroupSlug,
 			&visibility, &groupStatus, &authorSelf, &staff, &activeMember, &p.Liked, &rawFiles,
-			&storedAud, &p.GroupName,
+			&storedAud, &p.GroupName, &p.HasPoll,
 		); err != nil {
 			return nil, status.Error(codes.Internal, "could not load the discussion")
 		}

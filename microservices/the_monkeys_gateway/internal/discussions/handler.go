@@ -2,6 +2,7 @@ package discussions
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_discussion/pb"
@@ -20,9 +21,10 @@ type fileBody struct {
 }
 
 type createBody struct {
-	Body     string     `json:"body"`
-	Audience string     `json:"audience"`
-	Files    []fileBody `json:"files"`
+	PollOptions []string   `json:"poll_options"`
+	Body        string     `json:"body"`
+	Audience    string     `json:"audience"`
+	Files       []fileBody `json:"files"`
 }
 
 type replyBody struct {
@@ -52,12 +54,17 @@ func (c *Client) create(ctx *gin.Context, slug string) {
 	for _, f := range body.Files {
 		files = append(files, &pb.DiscussionFile{StorageKey: f.StorageKey, ContentType: f.ContentType})
 	}
-	res, err := c.svc.CreateDiscussion(ctx, &pb.CreateDiscussionReq{
-		AccountId: accountID(ctx),
-		GroupSlug: slug,
-		Body:      body.Body,
-		Audience:  body.Audience,
-		Files:     files,
+	create := c.svc.CreateDiscussion
+	if body.PollOptions != nil {
+		create = c.svc.CreatePoll
+	}
+	res, err := create(ctx, &pb.CreateDiscussionReq{
+		PollOptions: body.PollOptions,
+		AccountId:   accountID(ctx),
+		GroupSlug:   slug,
+		Body:        body.Body,
+		Audience:    body.Audience,
+		Files:       files,
 	})
 	if c.fail(ctx, err, "create discussion") {
 		return
@@ -100,6 +107,7 @@ func (c *Client) listScope(ctx *gin.Context, slug string, followingOnly bool) {
 		ctx.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "Your following discussions are temporarily unavailable. Please try again."})
 		return
 	}
+	ctx.Header("Cache-Control", "private, no-store")
 	ctx.JSON(http.StatusOK, gin.H{"discussions": res.GetDiscussions()})
 }
 
@@ -111,7 +119,14 @@ func (c *Client) GetDiscussion(ctx *gin.Context) {
 	if c.fail(ctx, err, "get discussion") {
 		return
 	}
-	ctx.JSON(http.StatusOK, res.GetDiscussion())
+	post := res.GetDiscussion()
+	if post.GetPublicId() == ctx.Param("id") && post.GetStatus() == "visible" {
+		if stamp := c.Recorder.Issue(ctx, post.PublicId, time.Now()); stamp != "" {
+			ctx.Header("Cache-Control", "private, no-store")
+			ctx.Header("X-Discussion-Receipt", stamp)
+		}
+	}
+	ctx.JSON(http.StatusOK, post)
 }
 
 func (c *Client) DeleteDiscussion(ctx *gin.Context) {
@@ -185,4 +200,20 @@ func (c *Client) EditDiscussion(ctx *gin.Context) {
 		return
 	}
 	ctx.JSON(http.StatusOK, res.GetDiscussion())
+}
+func (c *Client) VoteDiscussion(ctx *gin.Context) {
+	ctx.Header("Cache-Control", "private, no-store")
+	ctx.Request.Body = http.MaxBytesReader(ctx.Writer, ctx.Request.Body, 256)
+	var input struct {
+		Position int32 `json:"position"`
+	}
+	if ctx.ShouldBindJSON(&input) != nil || input.Position < 1 || input.Position > 6 {
+		ctx.JSON(400, gin.H{"error": "Choose an available option."})
+		return
+	}
+	res, err := c.svc.VoteDiscussion(ctx, &pb.VoteDiscussionReq{AccountId: accountID(ctx), PublicId: ctx.Param("id"), Position: input.Position})
+	if c.fail(ctx, err, "vote on discussion") {
+		return
+	}
+	ctx.JSON(http.StatusOK, gin.H{"poll": res.GetDiscussion().GetPoll()})
 }

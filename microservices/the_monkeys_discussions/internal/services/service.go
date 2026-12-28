@@ -6,7 +6,9 @@ import (
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_discussion/pb"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_discussions/internal/database"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_discussions/internal/discussions"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -28,12 +30,25 @@ func NewDiscussionService(db database.DiscussionDB) *DiscussionService {
 }
 
 func (s *DiscussionService) CreateDiscussion(ctx context.Context, req *pb.CreateDiscussionReq) (*pb.DiscussionResp, error) {
+	if len(req.GetPollOptions()) != 0 {
+		return nil, status.Error(codes.InvalidArgument, "use CreatePoll")
+	}
+	return s.create(ctx, req)
+}
+func (s *DiscussionService) CreatePoll(ctx context.Context, req *pb.CreateDiscussionReq) (*pb.DiscussionResp, error) {
+	if len(req.GetPollOptions()) < 2 {
+		return nil, status.Error(codes.InvalidArgument, "Add at least two options.")
+	}
+	return s.create(ctx, req)
+}
+func (s *DiscussionService) create(ctx context.Context, req *pb.CreateDiscussionReq) (*pb.DiscussionResp, error) {
 	post, err := s.db.CreateDiscussion(ctx, discussions.CreateInput{
-		AccountID: req.GetAccountId(),
-		GroupSlug: req.GetGroupSlug(),
-		Body:      req.GetBody(),
-		Audience:  req.GetAudience(),
-		Files:     filesFromProto(req.GetFiles()),
+		PollOptions: req.GetPollOptions(),
+		AccountID:   req.GetAccountId(),
+		GroupSlug:   req.GetGroupSlug(),
+		Body:        req.GetBody(),
+		Audience:    req.GetAudience(),
+		Files:       filesFromProto(req.GetFiles()),
 	})
 	if err != nil {
 		return nil, err
@@ -143,7 +158,12 @@ func discussionProto(p *discussions.Post) *pb.Discussion {
 	for _, r := range p.Replies {
 		replies = append(replies, replyProto(r))
 	}
+	var options []*pb.PollOption
+	for _, o := range p.Poll {
+		options = append(options, &pb.PollOption{Position: o.Position, Label: o.Label, Votes: o.Votes, Selected: o.Selected})
+	}
 	return &pb.Discussion{
+		Poll:           options,
 		PublicId:       p.PublicID,
 		Body:           p.Body,
 		Status:         p.Status,
@@ -180,4 +200,19 @@ func (s *DiscussionService) PublicDiscussionCatalog(ctx context.Context, req *pb
 		return nil, err
 	}
 	return &pb.PublicDiscussionCatalogResp{DiscussionIds: ids, NextCursor: next}, nil
+}
+func (s *DiscussionService) VoteDiscussion(ctx context.Context, req *pb.VoteDiscussionReq) (*pb.DiscussionResp, error) {
+	post, err := s.db.VoteDiscussion(ctx, req.GetAccountId(), req.GetPublicId(), req.GetPosition())
+	if err != nil {
+		return nil, err
+	}
+	return &pb.DiscussionResp{Discussion: discussionProto(post)}, nil
+}
+
+func (s *DiscussionService) DiscussionSummary(ctx context.Context, req *pb.DiscussionActionReq) (*pb.DiscussionResp, error) {
+	p, err := s.db.DiscussionSummary(ctx, req.GetAccountId(), req.GetPublicId())
+	if err != nil {
+		return nil, err
+	}
+	return &pb.DiscussionResp{Discussion: &pb.Discussion{PublicId: p.PublicID, Status: p.Status, Audience: p.Audience, ReplyCount: p.ReplyCount, LikeCount: p.LikeCount}}, nil
 }

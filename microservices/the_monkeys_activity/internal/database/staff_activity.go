@@ -11,10 +11,19 @@ import (
 
 type readAgg = map[string]any
 
+type ReadReport struct {
+	*ActivityDB
+	scope analytics.ReadScope
+}
+
+func (db *ActivityDB) ReadReport(scope analytics.ReadScope) ReadReport {
+	return ReadReport{db, scope}
+}
+
 const staffIndices = ActivityEventIndex + "_*,-" + ActivityEventIndex + "_*-*-*"
 
 // Both reports use identical receipt, article and time boundaries, without hits.
-func (db *ActivityDB) staffReads(ctx context.Context, window, articleID, accountID string, aggs readAgg, output any) error {
+func (db ReadReport) staffReads(ctx context.Context, window, contentID, accountID string, aggs readAgg, output any) error {
 	switch window {
 	case "24h", "7d", "30d":
 	default:
@@ -22,11 +31,11 @@ func (db *ActivityDB) staffReads(ctx context.Context, window, articleID, account
 	}
 	filters := []readAgg{
 		{"range": readAgg{"@timestamp": readAgg{"gte": "now-" + window, "lte": "now"}}},
-		{"prefix": readAgg{"session_id.keyword": "r1-"}},
-		{"terms": readAgg{"action.keyword": []string{"read_blog", "read_duration"}}},
+		{"prefix": readAgg{"session_id.keyword": db.scope.Prefix}},
+		{"terms": readAgg{"action.keyword": []string{db.scope.Open, db.scope.Duration}}},
 	}
-	if articleID != "" {
-		filters = append(filters, readAgg{"term": readAgg{"resource_id.keyword": articleID}})
+	if contentID != "" {
+		filters = append(filters, readAgg{"term": readAgg{"resource_id.keyword": contentID}})
 	}
 	if accountID != "" {
 		filters = append(filters, readAgg{"term": readAgg{"account_id.keyword": accountID}})
@@ -53,7 +62,7 @@ func (db *ActivityDB) readAggregations(ctx context.Context, indices string, quer
 	return validateActivitySearch(result.Timeout, result.Shards)
 }
 
-func (db *ActivityDB) StaffActivity(ctx context.Context, window, articleID string) (map[string]any, error) {
+func (db ReadReport) StaffActivity(ctx context.Context, window, contentID string) (map[string]any, error) {
 	interval := "1d"
 	if window == "24h" {
 		interval = "1h"
@@ -73,7 +82,7 @@ func (db *ActivityDB) StaffActivity(ctx context.Context, window, articleID strin
 		"readers": readers, "signed": obj{"filter": signed}, "diagnostics": diagnostics,
 		"timeline": obj{"date_histogram": obj{"field": "@timestamp", "fixed_interval": interval, "format": "yyyy-MM-dd HH:mm", "min_doc_count": 0}},
 	}
-	if articleID == "" {
+	if contentID == "" {
 		opens["articles"] = terms("resource_id")
 	} else {
 		details["networks"] = terms("network_scope")
@@ -92,8 +101,8 @@ func (db *ActivityDB) StaffActivity(ctx context.Context, window, articleID strin
 		opens["public"] = obj{"filter": obj{"term": obj{"network_scope.keyword": "public"}}, "aggs": geo}
 	}
 	aggs := obj{
-		"opens": filter("read_blog", opens),
-		"durations": filter("read_duration", obj{
+		"opens": filter(db.scope.Open, opens),
+		"durations": filter(db.scope.Duration, obj{
 			"engaged": obj{"filter": obj{"range": obj{"duration_ms": obj{"gte": 10000}}}},
 			"average": obj{"avg": obj{"field": "duration_ms"}},
 		}),
@@ -140,15 +149,15 @@ func (db *ActivityDB) StaffActivity(ctx context.Context, window, articleID strin
 			Average struct{ Value *float64 }
 		}
 	}
-	if err := db.staffReads(ctx, window, articleID, "", aggs, &result); err != nil {
+	if err := db.staffReads(ctx, window, contentID, "", aggs, &result); err != nil {
 		return nil, err
 	}
 	o, d := result.Opens, result.Durations
 	if o == nil || d == nil {
 		return nil, fmt.Errorf("missing activity aggregates")
 	}
-	if articleID != "" && o.Signed.N+o.Guest.N != o.N {
-		return nil, fmt.Errorf("incomplete article audience counts")
+	if contentID != "" && o.Signed.N+o.Guest.N != o.N {
+		return nil, fmt.Errorf("incomplete reader audience counts")
 	}
 	rows := func(s series) []any {
 		out := make([]any, 0, len(s.Buckets))
@@ -180,9 +189,11 @@ func (db *ActivityDB) StaffActivity(ctx context.Context, window, articleID strin
 	data := summary(o.Diagnostics)
 	data["opens"], data["signed"], data["readers"] = o.N, o.Signed.N, o.Readers.Value
 	data["engaged"], data["durations"], data["average_ms"] = d.Engaged.N, d.N, avg
-	data["articles"], data["timeline"] = rows(o.Articles), rows(o.Timeline)
-	if articleID != "" {
-		data["article_id"] = articleID
+	data[db.scope.Name+"s"], data["timeline"] = rows(o.Articles), rows(o.Timeline)
+	if contentID != "" || db.scope == analytics.Discussion {
+		data[db.scope.ID()] = contentID
+	}
+	if contentID != "" {
 		data["signed_readers"], data["guest_readers"] = o.Signed.Readers.Value, o.Guest.Readers.Value
 		data["signed_diagnostics"], data["guest_diagnostics"] = summary(o.Signed.Diagnostics), summary(o.Guest.Diagnostics)
 		p := o.Public

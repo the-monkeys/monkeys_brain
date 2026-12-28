@@ -7,11 +7,11 @@ import (
 	"strings"
 )
 
-// StaffOpens supplies only the fields needed for a single article's recent
+// StaffOpens supplies only the fields needed for a single item's recent
 // diagnostics. The Gateway replaces the internal join key before responding.
-func (db *ActivityDB) StaffOpens(ctx context.Context, article string, offset int32) (map[string]any, error) {
+func (db ReadReport) StaffOpens(ctx context.Context, contentID string, offset int32) (map[string]any, error) {
 	const size = 25
-	if article == "" || offset < 0 || offset > 9975 || offset%size != 0 {
+	if contentID == "" || offset < 0 || offset > 9975 || offset%size != 0 {
 		return nil, fmt.Errorf("invalid opens query")
 	}
 	query := readAgg{
@@ -20,9 +20,9 @@ func (db *ActivityDB) StaffOpens(ctx context.Context, article string, offset int
 		"_source": []string{"@timestamp", "session_id", "account_id", "network_prefix", "city", "country", "traffic_source", "client_info.device_type", "client_info.browser", "client_info.browser_version", "client_info.os", "client_info.os_version"},
 		"query": readAgg{"bool": readAgg{"filter": []readAgg{
 			{"range": readAgg{"@timestamp": readAgg{"gte": "now-24h", "lte": "now"}}},
-			{"term": readAgg{"resource_id.keyword": article}},
-			{"term": readAgg{"action.keyword": "read_blog"}},
-			{"prefix": readAgg{"session_id.keyword": "r1-"}},
+			{"term": readAgg{"resource_id.keyword": contentID}},
+			{"term": readAgg{"action.keyword": db.scope.Open}},
+			{"prefix": readAgg{"session_id.keyword": db.scope.Prefix}},
 		}}},
 	}
 	res, err := db.performSearch(ctx, staffIndices, query)
@@ -70,5 +70,5 @@ func (db *ActivityDB) StaffOpens(ctx context.Context, article string, offset int
 			"device": c.Device, "os": strings.TrimSpace(c.OS + " " + c.OSVersion), "browser": strings.TrimSpace(c.Browser + " " + c.BrowserVersion),
 			"source": v.Source, "network": v.Network, "city": v.City, "country": v.Country})
 	}
-	return readAgg{"article_id": article, "rows": rows, "more": int(offset)+size < result.Hits.Total.Value && offset < 9975}, nil
+	return readAgg{db.scope.ID(): contentID, "rows": rows, "more": int(offset)+size < result.Hits.Total.Value && offset < 9975}, nil
 }

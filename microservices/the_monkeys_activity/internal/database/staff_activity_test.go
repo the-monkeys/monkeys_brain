@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"github.com/elastic/go-elasticsearch/v8"
+	"github.com/the-monkeys/the_monkeys/common/analytics"
 	"io"
 	"net/http"
 	"strings"
@@ -29,17 +30,17 @@ func TestStaffActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := ActivityDB{client: client}
-	if _, err := db.StaffActivity(context.Background(), "1y", ""); err == nil || calls != 0 {
+	if _, err := db.ReadReport(analytics.Article).StaffActivity(context.Background(), "1y", ""); err == nil || calls != 0 {
 		t.Fatal("invalid window reached Elasticsearch")
 	}
 	for _, bad := range []string{`{}`, `{"timed_out":true,"_shards":{"failed":0},"aggregations":{}}`, `{"timed_out":false,"_shards":{"failed":1},"aggregations":{}}`} {
 		result = bad
-		if _, err := db.StaffActivity(context.Background(), "7d", ""); err == nil {
+		if _, err := db.ReadReport(analytics.Article).StaffActivity(context.Background(), "7d", ""); err == nil {
 			t.Error("accepted partial results")
 		}
 	}
 	result = `{"timed_out":false,"_shards":{"failed":0},"hits":{"hits":[{"_source":{"account_id":"private"}}]},"aggregations":{"opens":{"doc_count":8,"readers":{"value":5},"signed":{"doc_count":3},"articles":{"buckets":[{"key":"abc","doc_count":4}]},"private":"private"},"durations":{"doc_count":6,"engaged":{"doc_count":4},"average":{"value":12200}}}}`
-	data, err := db.StaffActivity(context.Background(), "7d", "")
+	data, err := db.ReadReport(analytics.Article).StaffActivity(context.Background(), "7d", "")
 	if err != nil || data["opens"] != int64(8) || data["readers"] != int64(5) || data["engaged"] != int64(4) || len(data["articles"].([]any)) != 1 || data["private"] != nil || calls != 4 {
 		t.Fatalf("summary %v %v calls=%d", data, err, calls)
 	}
@@ -68,7 +69,7 @@ func TestStaffArticleBreakdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := ActivityDB{client: client}
-	data, err := db.StaffActivity(context.Background(), "7d", "lxd9so")
+	data, err := db.ReadReport(analytics.Article).StaffActivity(context.Background(), "7d", "lxd9so")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,10 +99,10 @@ func TestStaffOpens(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := ActivityDB{client: client}
-	if _, err := db.StaffOpens(context.Background(), "", 0); err == nil {
+	if _, err := db.ReadReport(analytics.Article).StaffOpens(context.Background(), "", 0); err == nil {
 		t.Fatal("allowed cross-article lookup")
 	}
-	data, err := db.StaffOpens(context.Background(), "abc", 25)
+	data, err := db.ReadReport(analytics.Article).StaffOpens(context.Background(), "abc", 25)
 	if err != nil || data["more"] != true {
 		t.Fatal(err)
 	}
@@ -131,7 +132,7 @@ func TestStaffReaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := ActivityDB{client: client}
-	data, err := db.StaffReaders(context.Background(), "30d", "abc", account)
+	data, err := db.ReadReport(analytics.Article).StaffReaders(context.Background(), "30d", "abc", account)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,8 +141,39 @@ func TestStaffReaders(t *testing.T) {
 		t.Fatal(row)
 	}
 	for _, account = range []string{"", "different"} {
-		if _, err = db.StaffReaders(context.Background(), "30d", "abc", "user123"); err == nil {
+		if _, err = db.ReadReport(analytics.Article).StaffReaders(context.Background(), "30d", "abc", "user123"); err == nil {
 			t.Fatal("accepted wrong account")
 		}
+	}
+}
+
+func TestDiscussionReportsIsolateContent(t *testing.T) {
+	db := articleTestDB(t, func(req *http.Request) (int, string) {
+		b, _ := io.ReadAll(req.Body)
+		body := string(b)
+		if strings.Contains(body, "read_blog") || strings.Contains(body, "read_duration") || !strings.Contains(body, "read_discussion") || !strings.Contains(body, "d1-") || !strings.Contains(body, "thread42") {
+			t.Fatal("wrong scope", body)
+		}
+		if strings.Contains(body, `"_source"`) {
+			return 200, `{"timed_out":false,"_shards":{"failed":0},"hits":{"hits":[]}}`
+		}
+		if !strings.Contains(body, "discussion_duration") {
+			t.Fatal(body)
+		}
+		return 200, `{"timed_out":false,"_shards":{"failed":0},"aggregations":{"opens":{"doc_count":1,"signed":{"doc_count":1}},"durations":{"doc_count":0},"accounts":{"buckets":[]}}}`
+	})
+	r := db.ReadReport(analytics.Discussion)
+	ctx := context.Background()
+	overview, err := r.StaffActivity(ctx, "7d", "thread42")
+	if err != nil || overview["discussion_id"] != "thread42" || overview["article_id"] != nil {
+		t.Fatal(overview, err)
+	}
+	readers, err := r.StaffReaders(ctx, "7d", "thread42", "")
+	if err != nil || readers["discussion_id"] != "thread42" {
+		t.Fatal(readers, err)
+	}
+	opens, err := r.StaffOpens(ctx, "thread42", 0)
+	if err != nil || opens["discussion_id"] != "thread42" {
+		t.Fatal(opens, err)
 	}
 }

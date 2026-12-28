@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"github.com/the-monkeys/the_monkeys/common/analytics"
 	"github.com/the-monkeys/the_monkeys/config"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/auth"
 	"github.com/ulule/limiter/v3"
@@ -19,15 +20,17 @@ const (
 
 // RegisterDiscussionRouter mounts discussion reads and writes.
 // Public reads stay optional so a stranger gets 404, not 401, on a private post.
-func RegisterDiscussionRouter(router *gin.Engine, cfg *config.Config, authClient *auth.ServiceClient, lg *zap.SugaredLogger) {
+func RegisterDiscussionRouter(router *gin.Engine, cfg *config.Config, authClient *auth.ServiceClient, lg *zap.SugaredLogger) *Client {
 	mware := auth.InitAuthMiddleware(authClient, lg)
 	c := &Client{svc: dial(cfg, lg), log: lg}
 
+	c.Recorder.Config, c.Recorder.Scope = cfg, analytics.Discussion
 	read := router.Group("/api/v1/discussions", rateLimit(rateRead))
 	read.GET("", mware.AuthOptional, c.ListDiscussions)
 	read.GET("/following", mware.AuthRequired, c.ListFollowingDiscussions)
 	registerPublicCatalog(read, c)
 	read.GET("/:id", mware.AuthOptional, c.GetDiscussion)
+	read.POST("/:id/activity", mware.AuthOptional, c.TrackRead)
 
 	write := router.Group("/api/v1/discussions", mware.AuthRequired, rateLimit(rateWrite))
 	write.POST("", c.CreateDiscussion)
@@ -36,12 +39,14 @@ func RegisterDiscussionRouter(router *gin.Engine, cfg *config.Config, authClient
 	write.POST("/:id/hide", c.HideDiscussion)
 	write.POST("/:id/replies", c.ReplyToDiscussion)
 	write.POST("/:id/like", c.LikeDiscussion)
+	write.POST("/:id/vote", c.VoteDiscussion)
 
 	groupRead := router.Group("/api/v1/groups/:slug/discussions", rateLimit(rateRead))
 	groupRead.GET("", mware.AuthOptional, c.ListGroupDiscussions)
 
 	groupWrite := router.Group("/api/v1/groups/:slug/discussions", mware.AuthRequired, rateLimit(rateWrite))
 	groupWrite.POST("", c.CreateGroupDiscussion)
+	return c
 }
 
 func rateLimit(formatted string) gin.HandlerFunc {

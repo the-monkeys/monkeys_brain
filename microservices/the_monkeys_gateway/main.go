@@ -130,7 +130,7 @@ func main() {
 	eventClient := events.RegisterEventRouter(server.router, cfg, authClient, storageV2Svc, log, creationGuard)
 	eventClient.Moderation = policyClient
 	groupClient := groups.RegisterGroupRouter(server.router, cfg, authClient, eventClient.Client, blogClient.Client, storageV2Svc, log, creationGuard)
-	discussions.RegisterDiscussionRouter(server.router, cfg, authClient, log)
+	discussionClient := discussions.RegisterDiscussionRouter(server.router, cfg, authClient, log)
 	blogClient.Groups = groupClient.Client
 	userClient.ACL = &blogacl.Checker{Blogs: blogClient.Client, Groups: groupClient.Client, Log: log}
 	adminClient := admin.RegisterAdminRouter(server.router, cfg, authClient, eventClient.Client, blogClient.Client, groupClient.Client, log)
@@ -138,6 +138,9 @@ func main() {
 	server.router.POST("/api/v2/activity/referrals", middleware.RateLimiterMiddleware("20-S"), identity.AuthOptional, activity.Referral(userClient.ActivityCli))
 	blogClient.ReadDetails = readdetail.New(searchCache.RedisClient(), os.Getenv("ARTICLE_TRUSTED_PROXIES"))
 	adminClient.ReadDetails = blogClient.ReadDetails
+	discussionClient.Recorder.ReadDetails = blogClient.ReadDetails
+	discussionClient.Activity = userClient.ActivityCli
+	adminClient.DiscussionStats = discussionClient.PublicStats
 	adminClient.Moderation = policyClient
 	adminClient.RegisterModerationRoutes(server.router, authClient, contentPolicy, log)
 	systems.RegisterSystemRouter(server.router, cfg, log)

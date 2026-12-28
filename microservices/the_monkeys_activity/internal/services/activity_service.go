@@ -88,6 +88,16 @@ func (s *ActivityServiceServer) refreshAnalytics() {
 
 // TrackActivity records a user activity event
 func (s *ActivityServiceServer) TrackActivity(ctx context.Context, req *pb.TrackActivityRequest) (*pb.TrackActivityResponse, error) {
+	if analytics.Discussion.IsRead(req.GetAction()) {
+		if req.GetResource() != "discussion" || req.GetClientInfo().GetVisitorId() == "" {
+			return &pb.TrackActivityResponse{StatusCode: 400}, nil
+		}
+		id, err := s.db.SaveActivity(ctx, req)
+		if err != nil || id == "" {
+			return &pb.TrackActivityResponse{StatusCode: 503}, nil
+		}
+		return &pb.TrackActivityResponse{StatusCode: 200}, nil
+	}
 	if req.GetAction() == analytics.ReferralAction {
 		if err := s.db.SaveReferral(ctx, req); err != nil {
 			s.logger.Warnw("referral unavailable", "error", err)
