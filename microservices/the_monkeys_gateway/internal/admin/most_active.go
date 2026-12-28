@@ -33,7 +33,7 @@ func (asc *AdminServiceClient) MostActive(c *gin.Context) {
 	}
 	if q.Has("details") {
 		if account == "" || len(q["details"]) != 1 || q.Get("details") != "1" {
-			c.JSON(400, gin.H{"error": "Choose one ranked member for read details."})
+			c.JSON(400, gin.H{"error": "Choose one ranked member for activity details."})
 			return
 		}
 		fieldsExpected++
@@ -112,9 +112,13 @@ func (asc *AdminServiceClient) MostActive(c *gin.Context) {
 		if q.Has("details") {
 			details := asc.reviewOpens(ctx, req, report.Entries)
 			review["details"] = details
+			review["actions"] = asc.memberActions(ctx, account, report.Entries)
 			if asc.logger != nil {
-				asc.logger.Infow("staff requested member read diagnostics", "actor", c.GetString("accountId"), "member", account, "offset", offset, "available", details != nil)
+				asc.logger.Infow("staff requested member diagnostics", "actor", c.GetString("accountId"), "member", account, "offset", offset, "available", details != nil)
 			}
+		}
+		for _, entry := range report.Entries {
+			entry.ReplyRef = ""
 		}
 		out["review"] = review
 	}

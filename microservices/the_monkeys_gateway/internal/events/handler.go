@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_event/pb"
+	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/readdetail"
 )
 
 // accountID returns the caller's account id, empty for anonymous requests.
@@ -113,6 +114,7 @@ func (esc *EventServiceClient) CreateEvent(ctx *gin.Context) {
 	if esc.fail(ctx, err, "create event") {
 		return
 	}
+	readdetail.Created(ctx, "Created event", "event_created:"+res.GetEvent().GetSlug())
 	ctx.JSON(http.StatusCreated, res)
 }
 
@@ -153,6 +155,7 @@ func (esc *EventServiceClient) CreateSeries(ctx *gin.Context) {
 	if esc.fail(ctx, err, "create series") {
 		return
 	}
+	readdetail.Created(ctx, "Created event", "event_created:"+res.GetEvent().GetSlug())
 	ctx.JSON(http.StatusCreated, res)
 }
 
@@ -173,6 +176,7 @@ func (esc *EventServiceClient) CloneEvent(ctx *gin.Context) {
 	if esc.fail(ctx, err, "clone event") {
 		return
 	}
+	readdetail.Created(ctx, "Created event", "event_created:"+res.GetEvent().GetSlug())
 	ctx.JSON(http.StatusCreated, res)
 }
 

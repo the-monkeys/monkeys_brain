@@ -98,6 +98,10 @@ SELECT total,place,tied,username,name,verified,days,points,articles,discussions,
     SELECT jsonb_agg(jsonb_build_object(
       'day',a.day, 'clock',to_char(a.first_at AT TIME ZONE 'Asia/Kolkata','HH24:MI'),
       'kind',a.kind,'item',a.item,'points',a.points,'occurrences',a.occurrences,'longest_ms',a.longest_ms,
+      'reply_ref',CASE WHEN a.kind='discussion_reply' THEN (
+        SELECT r.public_id FROM discussion_replies r JOIN threads p ON p.id=r.post_id
+        WHERE p.public_id=a.item AND r.author_id=a.id AND r.created_at=a.first_at AND r.status='visible'
+        ORDER BY r.id LIMIT 1) END,
       'title',CASE split_part(a.kind,'_',1)
         WHEN 'discussion' THEN (SELECT left(body,180) FROM discussion_posts WHERE public_id=a.item)
         WHEN 'group' THEN (SELECT name FROM groups WHERE slug=a.item)

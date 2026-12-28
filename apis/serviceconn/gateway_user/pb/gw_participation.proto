@@ -40,6 +40,8 @@ message AdminActivityEntry {
   int32 points = 6;
   int32 longest_ms = 7;
   int32 occurrences = 8;
+  // Internal join key for the first scored reply. Cleared by Gateway.
+  string reply_ref = 9;
 }
 message AdminActiveMember {
   int32 rank = 1;

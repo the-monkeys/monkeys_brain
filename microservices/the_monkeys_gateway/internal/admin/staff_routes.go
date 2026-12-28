@@ -16,6 +16,7 @@ func registerStaffRoutes(staff *gin.RouterGroup, asc *AdminServiceClient, log *z
 	staff.GET("/activity/discussions", guard(staffaccess.ActivityRead), func(c *gin.Context) { asc.staffReport(c, false, analytics.Discussion) })
 	staff.GET("/activity/discussions/readers", guard(staffaccess.ActivityRead), guard(staffaccess.UsersRead), func(c *gin.Context) { asc.staffReport(c, true, analytics.Discussion) })
 	staff.GET("/activity/discussions/opens", guard(staffaccess.ActivityRead), guard(staffaccess.UsersRead), func(c *gin.Context) { asc.contentOpens(c, analytics.Discussion) })
+	staff.GET("/activity/actions", guard(staffaccess.ActivityRead), guard(staffaccess.UsersRead), asc.MemberActions)
 	staff.GET("/activity/most-active", guard(staffaccess.ActivityRead), guard(staffaccess.UsersRead), asc.MostActive)
 	staff.GET("/activity/referrals", guard(staffaccess.ActivityRead), asc.GetReferrals)
 	staff.GET("/activity/opens", guard(staffaccess.ActivityRead), guard(staffaccess.UsersRead), asc.ArticleOpens)

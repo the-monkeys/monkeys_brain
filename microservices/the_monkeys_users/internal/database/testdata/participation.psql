@@ -99,4 +99,13 @@ BEGIN
      OR EXISTS (SELECT FROM actual WHERE activity_matches IS NOT NULL)
   THEN RAISE EXCEPTION 'incorrect review signals'; END IF;
 END $$;
+INSERT INTO discussion_replies(public_id,author_id,post_id,created_at,status) VALUES
+ ('early',3,1,'2026-12-04 10:00+05:30','visible'),('later',3,1,'2026-12-04 11:00+05:30','visible');
+CREATE TEMP TABLE replied AS EXECUTE ranking('2026-12-01 00:00+05:30','2026-12-23 00:00+05:30','[]',25,'u3',0);
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT FROM replied WHERE account_id='u3' AND entries @>
+    '[{"kind":"discussion_reply","item":"p1","reply_ref":"early","occurrences":2}]'::jsonb)
+  THEN RAISE EXCEPTION 'incorrect first reply'; END IF;
+END $$;
 ROLLBACK;

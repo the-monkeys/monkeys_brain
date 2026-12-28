@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_discussion/pb"
+	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/readdetail"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -69,6 +70,7 @@ func (c *Client) create(ctx *gin.Context, slug string) {
 	if c.fail(ctx, err, "create discussion") {
 		return
 	}
+	readdetail.Created(ctx, "Started discussion", "discussion_post:"+res.GetDiscussion().GetPublicId())
 	ctx.JSON(http.StatusCreated, res.GetDiscussion())
 }
 
@@ -171,6 +173,7 @@ func (c *Client) ReplyToDiscussion(ctx *gin.Context) {
 	if c.fail(ctx, err, "reply to discussion") {
 		return
 	}
+	readdetail.Created(ctx, "Replied to discussion", "discussion_reply:"+res.GetReply().GetPublicId())
 	ctx.JSON(http.StatusCreated, res.GetReply())
 }
 

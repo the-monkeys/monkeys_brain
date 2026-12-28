@@ -251,15 +251,17 @@ func (x *AdminActiveUsersResp) GetEntries() []*AdminActivityEntry {
 }
 
 type AdminActivityEntry struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Day           string                 `protobuf:"bytes,1,opt,name=day,proto3" json:"day,omitempty"`
-	Clock         string                 `protobuf:"bytes,2,opt,name=clock,proto3" json:"clock,omitempty"`
-	Kind          string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
-	Item          string                 `protobuf:"bytes,4,opt,name=item,proto3" json:"item,omitempty"`
-	Title         string                 `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
-	Points        int32                  `protobuf:"varint,6,opt,name=points,proto3" json:"points,omitempty"`
-	LongestMs     int32                  `protobuf:"varint,7,opt,name=longest_ms,json=longestMs,proto3" json:"longest_ms,omitempty"`
-	Occurrences   int32                  `protobuf:"varint,8,opt,name=occurrences,proto3" json:"occurrences,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Day         string                 `protobuf:"bytes,1,opt,name=day,proto3" json:"day,omitempty"`
+	Clock       string                 `protobuf:"bytes,2,opt,name=clock,proto3" json:"clock,omitempty"`
+	Kind        string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
+	Item        string                 `protobuf:"bytes,4,opt,name=item,proto3" json:"item,omitempty"`
+	Title       string                 `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
+	Points      int32                  `protobuf:"varint,6,opt,name=points,proto3" json:"points,omitempty"`
+	LongestMs   int32                  `protobuf:"varint,7,opt,name=longest_ms,json=longestMs,proto3" json:"longest_ms,omitempty"`
+	Occurrences int32                  `protobuf:"varint,8,opt,name=occurrences,proto3" json:"occurrences,omitempty"`
+	// Internal join key for the first scored reply. Cleared by Gateway.
+	ReplyRef      string `protobuf:"bytes,9,opt,name=reply_ref,json=replyRef,proto3" json:"reply_ref,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -348,6 +350,13 @@ func (x *AdminActivityEntry) GetOccurrences() int32 {
 		return x.Occurrences
 	}
 	return 0
+}
+
+func (x *AdminActivityEntry) GetReplyRef() string {
+	if x != nil {
+		return x.ReplyRef
+	}
+	return ""
 }
 
 type AdminActiveMember struct {
@@ -523,7 +532,7 @@ const file_apis_serviceconn_gateway_user_pb_gw_participation_proto_rawDesc = "" 
 	"\x14AdminActiveUsersResp\x12\x14\n" +
 	"\x05total\x18\x01 \x01(\x05R\x05total\x125\n" +
 	"\amembers\x18\x02 \x03(\v2\x1b.auth_svc.AdminActiveMemberR\amembers\x126\n" +
-	"\aentries\x18\x03 \x03(\v2\x1c.auth_svc.AdminActivityEntryR\aentries\"\xd3\x01\n" +
+	"\aentries\x18\x03 \x03(\v2\x1c.auth_svc.AdminActivityEntryR\aentries\"\xf0\x01\n" +
 	"\x12AdminActivityEntry\x12\x10\n" +
 	"\x03day\x18\x01 \x01(\tR\x03day\x12\x14\n" +
 	"\x05clock\x18\x02 \x01(\tR\x05clock\x12\x12\n" +
@@ -533,7 +542,8 @@ const file_apis_serviceconn_gateway_user_pb_gw_participation_proto_rawDesc = "" 
 	"\x06points\x18\x06 \x01(\x05R\x06points\x12\x1d\n" +
 	"\n" +
 	"longest_ms\x18\a \x01(\x05R\tlongestMs\x12 \n" +
-	"\voccurrences\x18\b \x01(\x05R\voccurrences\"\x9c\x04\n" +
+	"\voccurrences\x18\b \x01(\x05R\voccurrences\x12\x1b\n" +
+	"\treply_ref\x18\t \x01(\tR\breplyRef\"\x9c\x04\n" +
 	"\x11AdminActiveMember\x12\x12\n" +
 	"\x04rank\x18\x01 \x01(\x05R\x04rank\x12\x1a\n" +
 	"\busername\x18\x02 \x01(\tR\busername\x12\x12\n" +

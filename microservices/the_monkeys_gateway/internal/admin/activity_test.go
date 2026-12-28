@@ -85,7 +85,7 @@ func TestStaffActivityBoundary(t *testing.T) {
 		})
 		registerStaffRoutes(group, &AdminServiceClient{Activity: stub}, log)
 		if tc.want != 200 {
-			for _, suffix := range []string{"referrals?range=" + tc.window, "most-active?period=" + tc.window} {
+			for _, suffix := range []string{"actions?bad=" + tc.window, "referrals?range=" + tc.window, "most-active?period=" + tc.window} {
 				check := httptest.NewRequest("GET", "/api/v1/admin/activity/"+suffix, nil)
 				check.RemoteAddr = tc.peer
 				if tc.forwarded != "" {

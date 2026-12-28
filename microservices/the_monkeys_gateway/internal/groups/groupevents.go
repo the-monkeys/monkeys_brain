@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	eventpb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_event/pb"
+	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/readdetail"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/utils"
 	"go.uber.org/zap"
 	"google.golang.org/grpc/status"
@@ -91,5 +92,6 @@ func (gec *GroupEventClient) CreateGroupEvent(ctx *gin.Context) {
 		ctx.AbortWithStatusJSON(code, gin.H{"error": st.Message()})
 		return
 	}
+	readdetail.Created(ctx, "Created event", "event_created:"+res.GetEvent().GetSlug())
 	ctx.JSON(http.StatusCreated, res)
 }

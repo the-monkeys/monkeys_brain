@@ -118,6 +118,9 @@ func main() {
 	identity := auth.InitAuthMiddleware(authClient, log)
 	server.router.Use(contentPolicy.Middleware(identity.LoadOptionalIdentity))
 	contentPolicy.RegisterRoutes(server.router, identity)
+	details := readdetail.New(searchCache.RedisClient(), os.Getenv("ARTICLE_TRUSTED_PROXIES"))
+	server.router.Use(details.Observe)
+	server.router.POST("/api/v2/activity/actions/:action", middleware.RateLimiterMiddleware("20-S"), identity.AuthOptional, readdetail.BrowserAction)
 	userClient := user_service.RegisterUserRouter(server.router, cfg, authClient, log, searchCache, creationGuard)
 	blogClient := blog.RegisterBlogRouter(server.router, cfg, authClient, userClient, log)
 	// Phase 3: search-v2 blog & autocomplete endpoints. Hits ES via the
@@ -136,7 +139,7 @@ func main() {
 	adminClient := admin.RegisterAdminRouter(server.router, cfg, authClient, eventClient.Client, blogClient.Client, groupClient.Client, log)
 	adminClient.Activity = userClient.ActivityCli
 	server.router.POST("/api/v2/activity/referrals", middleware.RateLimiterMiddleware("20-S"), identity.AuthOptional, activity.Referral(userClient.ActivityCli))
-	blogClient.ReadDetails = readdetail.New(searchCache.RedisClient(), os.Getenv("ARTICLE_TRUSTED_PROXIES"))
+	blogClient.ReadDetails = details
 	adminClient.ReadDetails = blogClient.ReadDetails
 	discussionClient.Recorder.ReadDetails = blogClient.ReadDetails
 	discussionClient.Activity = userClient.ActivityCli
