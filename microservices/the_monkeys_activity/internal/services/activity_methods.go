@@ -200,10 +200,12 @@ func (s *ActivityServiceServer) GetContentAnalytics(ctx context.Context, req *pb
 	)
 
 	switch req.GetContentType() {
-	case "staff_article_activity", "staff_article_readers", "staff_article_opens":
+	case "staff_article_activity", "staff_article_readers", "staff_article_opens", "staff_referrals":
 		var data map[string]any
 		var err error
 		switch req.GetContentType() {
+		case "staff_referrals":
+			data, err = s.db.ReferralReport(ctx, req.GetTimeRange(), req.GetContentId(), req.GetAuthorId())
 		case "staff_article_opens":
 			data, err = s.db.StaffOpens(ctx, req.GetContentId(), req.GetOffset())
 		case "staff_article_readers":

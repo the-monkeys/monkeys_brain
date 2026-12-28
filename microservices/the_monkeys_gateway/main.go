@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/the-monkeys/the_monkeys/config"
 	"github.com/the-monkeys/the_monkeys/logger"
+	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/activity"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/admin"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/auth"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/blog"
@@ -134,6 +135,7 @@ func main() {
 	userClient.ACL = &blogacl.Checker{Blogs: blogClient.Client, Groups: groupClient.Client, Log: log}
 	adminClient := admin.RegisterAdminRouter(server.router, cfg, authClient, eventClient.Client, blogClient.Client, groupClient.Client, log)
 	adminClient.Activity = userClient.ActivityCli
+	server.router.POST("/api/v2/activity/referrals", middleware.RateLimiterMiddleware("20-S"), identity.AuthOptional, activity.Referral(userClient.ActivityCli))
 	blogClient.ReadDetails = readdetail.New(searchCache.RedisClient(), os.Getenv("ARTICLE_TRUSTED_PROXIES"))
 	adminClient.ReadDetails = blogClient.ReadDetails
 	adminClient.Moderation = policyClient

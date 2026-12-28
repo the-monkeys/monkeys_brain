@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_activity/pb"
+	"github.com/the-monkeys/the_monkeys/common/analytics"
 	"github.com/the-monkeys/the_monkeys/config"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_activity/internal/database"
 	"go.uber.org/zap"
@@ -87,6 +88,13 @@ func (s *ActivityServiceServer) refreshAnalytics() {
 
 // TrackActivity records a user activity event
 func (s *ActivityServiceServer) TrackActivity(ctx context.Context, req *pb.TrackActivityRequest) (*pb.TrackActivityResponse, error) {
+	if req.GetAction() == analytics.ReferralAction {
+		if err := s.db.SaveReferral(ctx, req); err != nil {
+			s.logger.Warnw("referral unavailable", "error", err)
+			return &pb.TrackActivityResponse{StatusCode: 503}, nil
+		}
+		return &pb.TrackActivityResponse{StatusCode: 200}, nil
+	}
 	s.logger.Debugw("TrackActivity called",
 		"user_id", req.GetUserId(),
 		"account_id", req.GetAccountId(),
