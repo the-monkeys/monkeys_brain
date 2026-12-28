@@ -14,16 +14,45 @@ import (
 
 type staffActivityStub struct {
 	pb.ActivityServiceClient
-	calls int
+	calls       int
+	wantArticle string
+	legacy      bool
 }
 
 func (s *staffActivityStub) GetContentAnalytics(ctx context.Context, req *pb.GetContentAnalyticsRequest, _ ...grpc.CallOption) (*pb.GetContentAnalyticsResponse, error) {
 	s.calls++
-	if _, ok := ctx.Deadline(); !ok || req.ContentId != "" || req.ContentType != "staff_article_activity" || req.TimeRange != "7d" {
+	if _, ok := ctx.Deadline(); !ok || req.ContentId != s.wantArticle || req.ContentType != "staff_article_activity" || req.TimeRange != "7d" {
 		panic("unexpected request")
 	}
 	data, _ := structpb.NewStruct(map[string]any{"opens": 42})
+	if !s.legacy && s.wantArticle != "" {
+		data.Fields["article_id"] = structpb.NewStringValue(s.wantArticle)
+	}
 	return &pb.GetContentAnalyticsResponse{StatusCode: 200, AnalyticsSummary: data}, nil
+}
+func TestStaffArticleFilter(t *testing.T) {
+	for _, tc := range []struct {
+		query  string
+		legacy bool
+		want   int
+	}{
+		{"article_id=lxd9so", false, 200},
+		{"article_id=lxd9so", true, 503},
+		{"article_id=*", false, 400},
+		{"article_id=", false, 400},
+		{"article_id=abc&article_id=lxd9so", false, 400},
+		{"article_id=abc%2Fdef", false, 400},
+		{"article_id=%zz", false, 400},
+	} {
+		stub := &staffActivityStub{wantArticle: "lxd9so", legacy: tc.legacy}
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("GET", "/api/v1/admin/activity?"+tc.query, nil)
+		(&AdminServiceClient{Activity: stub}).GetArticleActivity(c)
+		if w.Code != tc.want || (tc.want == 400 && stub.calls != 0) {
+			t.Errorf("%s: %d %s", tc.query, w.Code, w.Body)
+		}
+	}
 }
 func TestStaffActivityBoundary(t *testing.T) {
 	gin.SetMode(gin.TestMode)

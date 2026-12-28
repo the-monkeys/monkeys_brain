@@ -200,7 +200,7 @@ func (s *ActivityServiceServer) GetContentAnalytics(ctx context.Context, req *pb
 	)
 
 	if req.GetContentType() == "staff_article_activity" {
-		data, err := s.db.StaffActivity(ctx, req.GetTimeRange())
+		data, err := s.db.StaffActivity(ctx, req.GetTimeRange(), req.GetContentId())
 		if err != nil {
 			s.logger.Errorw("staff article activity unavailable", "error", err)
 			return &pb.GetContentAnalyticsResponse{StatusCode: 503}, nil
