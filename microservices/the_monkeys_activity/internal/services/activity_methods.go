@@ -199,13 +199,17 @@ func (s *ActivityServiceServer) GetContentAnalytics(ctx context.Context, req *pb
 		"content_type", req.GetContentType(),
 	)
 
-	if req.GetContentType() == "staff_article_activity" || req.GetContentType() == "staff_article_readers" {
+	switch req.GetContentType() {
+	case "staff_article_activity", "staff_article_readers", "staff_article_opens":
 		var data map[string]any
 		var err error
-		if req.GetContentType() == "staff_article_readers" {
+		switch req.GetContentType() {
+		case "staff_article_opens":
+			data, err = s.db.StaffOpens(ctx, req.GetContentId(), req.GetOffset())
+		case "staff_article_readers":
 			// The existing account selector is the reader for this staff-only request.
 			data, err = s.db.StaffReaders(ctx, req.GetTimeRange(), req.GetContentId(), req.GetAuthorId())
-		} else {
+		default:
 			data, err = s.db.StaffActivity(ctx, req.GetTimeRange(), req.GetContentId())
 		}
 		if err != nil {

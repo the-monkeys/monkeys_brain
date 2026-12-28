@@ -11,6 +11,8 @@ import (
 
 type readAgg = map[string]any
 
+const staffIndices = ActivityEventIndex + "_*,-" + ActivityEventIndex + "_*-*-*"
+
 // Both reports use identical receipt, article and time boundaries, without hits.
 func (db *ActivityDB) staffReads(ctx context.Context, window, articleID, accountID string, aggs readAgg, output any) error {
 	switch window {
@@ -31,8 +33,7 @@ func (db *ActivityDB) staffReads(ctx context.Context, window, articleID, account
 	}
 	query := readAgg{"size": 0, "track_total_hits": false, "timeout": "4s", "query": readAgg{"bool": readAgg{"filter": filters}}, "aggs": aggs}
 	// Exclude legacy daily shards but keep all months for delayed receipt delivery.
-	indices := ActivityEventIndex + "_*,-" + ActivityEventIndex + "_*-*-*"
-	res, err := db.performSearch(ctx, indices, query)
+	res, err := db.performSearch(ctx, staffIndices, query)
 	if err != nil {
 		return err
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/readdetail"
 	"io"
 	"net/http"
 	"strconv"
@@ -41,6 +42,7 @@ var upgrader = websocket.Upgrader{
 }
 
 type BlogServiceClient struct {
+	ReadDetails *readdetail.Store
 	Health      health.HealthClient
 	Client      pb.BlogServiceClient
 	UserCli     *user_service.UserServiceClient

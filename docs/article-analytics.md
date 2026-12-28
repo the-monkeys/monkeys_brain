@@ -19,6 +19,12 @@ The regular activity index rotates monthly in UTC. Existing daily indices and ne
 
 ## Optional diagnostics
 
+The staff desk also offers a separate, optional full-IP choice under /cookies. It starts off for everyone, including users who enabled aggregate diagnostics. Both choices must be on for the browser to send `read_details` on a verified open. No full address from this path enters the broker, the public stats API or the Elasticsearch article index. The Gateway writes to the existing private Redis cache with a 24-hour TTL, keyed by the opaque half-hour read session. Replays cannot prolong a live entry. Restrict cache access and account for persistence and backups separately. Disabling the choice applies to future opens.
+
+The observed IP defaults to the direct TCP peer. If the Gateway sits behind proxies, set `ARTICLE_TRUSTED_PROXIES` to the comma-separated CIDRs of only your trusted ingress hops. Require ingress to overwrite or append the actual peer to X-Forwarded-For. The Gateway walks that chain from the right. Never trust arbitrary clients or an entire user network. A proxy, VPN or NAT address can represent many readers.
+
+GET /api/v1/admin/activity/opens?article_id=abc&offset=0 requires the private network, activity.read and users.read. On demand it pages through the newest 10,000 verified opens in the last 24 hours in groups of 25. The response omits identities and session keys. Only signed-in status and time remain when no detailed permission was given or the address has expired. An optional location is shown only when the masked public prefix matches. No GPS or exact handset model is inferred. The staff view hides details after two minutes and logs the staff account and article for access auditing.
+
 The browser choice is off by default. A user can enable it at /cookies. Article diagnostics use reported device family and major OS and browser versions. The v2 consent also covers a broad referral category. The browser sends only a label, checked again by the Gateway and Activity. Existing v1 choices do not authorize this new category. A missing source is not direct traffic. Old reads cannot be backfilled. Network prefixes are shortened to IPv4 /24 or IPv6 /48. Missing, internal and loopback addresses do not identify cities. Network hints are untrusted, especially if a proxy passes through caller-supplied forwarding headers.
 
 Leave ACTIVITY_GEOIP_PIPELINE unset unless a tested, local Elasticsearch ingest pipeline is available on all ingest nodes. Use a locally provisioned city database and a geoip processor on network_prefix. Map country_name to country and city_name to city, suppress missing fields and remove temporary lookup data. Verify a masked public address, missing city and missing database with the simulate API before setting the pipeline name. A nonexistent named pipeline rejects opted-in public writes. No IP lookup service is called. Historical city data remains visible.
@@ -31,7 +37,7 @@ Route traffic after `GET /healthz` returns 200. The Gateway checks Blog and Acti
 
 ## Staff reporting
 
-The private staff desk uses `GET /api/v1/admin/activity?range=7d`. Only the Admin role has `activity.read`. Keep all admin routes blocked on public ingress. Private proxies must forward the original client IP. The Gateway rejects nonlocal peers and public or malformed addresses in the forwarding chain.
+The private staff desk uses `GET /api/v1/admin/activity?range=7d`. Only the Admin role has `activity.read`. Keep all admin routes blocked on public ingress. Private proxies must forward the original client IP. The Gateway rejects nonlocal peers and public or malformed addresses in the forwarding chain. The separate Overview endpoint omits unavailable panels and sets `partial` if other panels succeeded.
 
 The query reads monthly activity indices and counts only receipt-backed events. Windows are rolling 24 hours, 7 days or 30 days. Buckets use UTC, so the first and last buckets may be partial. Reader counts estimate distinct monthly aliases and can count someone twice across a month boundary. Reading times use recorded durations only. Browser, operating system and device breakdowns cover optional diagnostics. The dashboard does not return raw events or reader identifiers.
 

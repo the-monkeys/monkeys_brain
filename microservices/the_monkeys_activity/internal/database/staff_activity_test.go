@@ -83,6 +83,35 @@ func TestStaffArticleBreakdown(t *testing.T) {
 	}
 }
 
+func TestStaffOpens(t *testing.T) {
+	client, err := elasticsearch.NewClient(elasticsearch.Config{Addresses: []string{"http://offline.invalid"}, DisableRetry: true, Transport: homepageActivityTransport(func(r *http.Request) (*http.Response, error) {
+		raw, _ := io.ReadAll(r.Body)
+		for _, v := range []string{`"resource_id.keyword":"abc"`, `"from":25`, `"size":25`, "now-24h", "read_blog", "r1-"} {
+			if !strings.Contains(string(raw), v) {
+				t.Errorf("missing %s", v)
+			}
+		}
+		result := `{"timed_out":false,"_shards":{"failed":0},"hits":{"total":{"value":51},"hits":[{"_source":{"session_id":"r1-test","account_id":"exclude","client_info":{"os":"iOS","os_version":"17","visitor_id":"exclude"}}},{"_source":{"session_id":"r1-guest"}}]}}`
+		return &http.Response{StatusCode: 200, Header: http.Header{"X-Elastic-Product": []string{"Elasticsearch"}}, Body: io.NopCloser(strings.NewReader(result))}, nil
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := ActivityDB{client: client}
+	if _, err := db.StaffOpens(context.Background(), "", 0); err == nil {
+		t.Fatal("allowed cross-article lookup")
+	}
+	data, err := db.StaffOpens(context.Background(), "abc", 25)
+	if err != nil || data["more"] != true {
+		t.Fatal(err)
+	}
+	rows := data["rows"].([]any)
+	row := rows[0].(readAgg)
+	if row["signed"] != true || row["os"] != "iOS 17" || row["account_id"] != nil || row["visitor_id"] != nil || rows[1].(readAgg)["signed"] != false {
+		t.Fatal("incorrect projection")
+	}
+}
+
 func TestStaffReaders(t *testing.T) {
 	account := "user123"
 	client, err := elasticsearch.NewClient(elasticsearch.Config{Addresses: []string{"http://offline.invalid"}, DisableRetry: true, Transport: homepageActivityTransport(func(r *http.Request) (*http.Response, error) {

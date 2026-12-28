@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	moderationpb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_moderation/pb"
+	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/readdetail"
 	"net"
 	"net/http"
 	"os/exec"
@@ -27,13 +28,14 @@ import (
 )
 
 type AdminServiceClient struct {
-	Activity   activitypb.ActivityServiceClient
-	Moderation moderationpb.ModerationServiceClient
-	Client     userpb.UserServiceClient
-	Events     pb.EventServiceClient
-	Blogs      blogpb.BlogServiceClient
-	Groups     grouppb.GroupServiceClient
-	logger     *zap.SugaredLogger
+	ReadDetails *readdetail.Store
+	Activity    activitypb.ActivityServiceClient
+	Moderation  moderationpb.ModerationServiceClient
+	Client      userpb.UserServiceClient
+	Events      pb.EventServiceClient
+	Blogs       blogpb.BlogServiceClient
+	Groups      grouppb.GroupServiceClient
+	logger      *zap.SugaredLogger
 }
 
 func NewAdminServiceClient(cfg *config.Config, log *zap.SugaredLogger) userpb.UserServiceClient {

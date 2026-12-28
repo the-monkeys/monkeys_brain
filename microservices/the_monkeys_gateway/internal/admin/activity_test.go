@@ -174,7 +174,7 @@ func TestStaffReaderPermissions(t *testing.T) {
 		c.Set("user_role", constants.RoleCommunity)
 	})
 	registerStaffRoutes(group, &AdminServiceClient{}, log)
-	for _, path := range []string{"/admin/activity/readers", "/admin/activity/readers/search?q=local"} {
+	for _, path := range []string{"/admin/activity/readers", "/admin/activity/readers/search?q=local", "/admin/activity/opens?article_id=abc"} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest("GET", path, nil)
 		req.RemoteAddr = "127.0.0.1:80"

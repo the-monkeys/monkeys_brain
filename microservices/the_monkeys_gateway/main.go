@@ -25,6 +25,7 @@ import (
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/idempotency"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/moderation"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/notification"
+	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/readdetail"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/snapshot"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/storage"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/storage_v2"
@@ -133,6 +134,8 @@ func main() {
 	userClient.ACL = &blogacl.Checker{Blogs: blogClient.Client, Groups: groupClient.Client, Log: log}
 	adminClient := admin.RegisterAdminRouter(server.router, cfg, authClient, eventClient.Client, blogClient.Client, groupClient.Client, log)
 	adminClient.Activity = userClient.ActivityCli
+	blogClient.ReadDetails = readdetail.New(searchCache.RedisClient(), os.Getenv("ARTICLE_TRUSTED_PROXIES"))
+	adminClient.ReadDetails = blogClient.ReadDetails
 	adminClient.Moderation = policyClient
 	adminClient.RegisterModerationRoutes(server.router, authClient, contentPolicy, log)
 	systems.RegisterSystemRouter(server.router, cfg, log)

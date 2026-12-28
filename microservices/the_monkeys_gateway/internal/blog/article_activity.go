@@ -47,6 +47,7 @@ func (asc *BlogServiceClient) issueRead(ctx *gin.Context, id string, now time.Ti
 }
 
 type reading struct {
+	ReadDetails bool   `json:"read_details"`
 	Source      string `json:"source"`
 	Diagnostics bool   `json:"diagnostics"`
 	Receipt     string `json:"read_receipt"`
@@ -129,6 +130,11 @@ func (asc *BlogServiceClient) TrackBlogActivity(ctx *gin.Context) {
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to track interaction"})
 		return
+	}
+	if resp.Success && input.ReadDetails && input.Diagnostics && input.Type == "article_open" && ctx.GetHeader("Sec-GPC") != "1" {
+		if err := asc.ReadDetails.Record(ctx.Request, req.ClientInfo.SessionId); err != nil {
+			asc.log.Warn("optional article diagnostics cache unavailable")
+		}
 	}
 	ctx.JSON(http.StatusOK, gin.H{"success": resp.Success, "message": resp.Message})
 }
