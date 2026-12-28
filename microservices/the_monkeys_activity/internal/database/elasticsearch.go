@@ -1419,7 +1419,6 @@ func (db *ActivityDB) GetIndexInfo(ctx context.Context) (map[string]interface{},
 	return info, nil
 }
 
-// GetBlogAnalytics calculates detailed analytics for a specific blog
 // parseTimeRange converts a time_range string (e.g., "24h", "7d", "30d") into
 // Elasticsearch range expressions for tiered resolution:
 //   - hourly: bounded to min(requested, 48h) to cap at ~48 buckets
@@ -1454,12 +1453,58 @@ func parseTimeRange(timeRange string) (hourlyGte, dailyGte string) {
 	return hourlyGte, dailyGte
 }
 
+// Avoid building histograms and cardinality sketches on every historical daily
+// shard. This size-zero probe has no relative dates, so Elasticsearch can reuse
+// unchanged shards' results and invalidate them itself on refresh.
+func (db *ActivityDB) articleIndices(ctx context.Context, blogID string) (string, error) {
+	const all = ActivityEventIndex + "*"
+	probe := readAgg{
+		"size": 0, "track_total_hits": false, "timeout": "4s",
+		"query": readAgg{"term": readAgg{"resource_id.keyword": blogID}},
+		"aggs":  readAgg{"indices": readAgg{"terms": readAgg{"field": "_index", "size": 128}}},
+	}
+	var result struct {
+		Indices struct {
+			Other   *int64 `json:"sum_other_doc_count"`
+			Buckets []struct{ Key string }
+		}
+	}
+	if err := db.readAggregations(ctx, all, probe, &result); err != nil {
+		return "", err
+	}
+	indices := result.Indices
+	if indices.Other == nil || indices.Buckets == nil {
+		return "", fmt.Errorf("missing activity index buckets")
+	}
+	if *indices.Other != 0 {
+		return all, nil
+	}
+	names := make([]string, 0, len(indices.Buckets))
+	for _, b := range indices.Buckets {
+		if !strings.HasPrefix(b.Key, ActivityEventIndex) || strings.ContainsAny(b.Key, ",*?/#:") {
+			return all, nil
+		}
+		names = append(names, b.Key)
+	}
+	// Bound the URL size on long-lived or heavily read articles.
+	if joined := strings.Join(names, ","); len(joined) < 3500 {
+		return joined, nil
+	}
+	return all, nil
+}
+
 func (db *ActivityDB) GetBlogAnalytics(ctx context.Context, blogID string, timeRange string) (*BlogAnalytics, error) {
+	indices, err := db.articleIndices(ctx, blogID)
+	if err != nil {
+		return nil, err
+	}
 	hourlyGte, dailyGte := parseTimeRange(timeRange)
 	query := map[string]interface{}{
+		"track_total_hits": false,
+		"timeout":          "4s",
 		"query": map[string]interface{}{
 			"bool": map[string]interface{}{
-				"must": []map[string]interface{}{
+				"filter": []map[string]interface{}{
 					{
 						"term": map[string]interface{}{
 							"resource_id.keyword": blogID,
@@ -1638,132 +1683,80 @@ func (db *ActivityDB) GetBlogAnalytics(ctx context.Context, blogID string, timeR
 		"size": 0,
 	}
 
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(query); err != nil {
-		return nil, fmt.Errorf("failed to encode query: %w", err)
+	// Decode counts directly as integers. Malformed buckets must never panic
+	// or silently turn an incomplete report into an apparent zero.
+	type count struct {
+		N *int64 `json:"doc_count"`
 	}
-
-	// Search across all activity indices
-	res, err := db.client.Search(
-		db.client.Search.WithContext(ctx),
-		db.client.Search.WithIndex("activity-events*"),
-		db.client.Search.WithBody(&buf),
-		db.client.Search.WithTrackTotalHits(true),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to execute search: %w", err)
+	type series struct {
+		Buckets []struct {
+			count
+			Key       any
+			Formatted *string `json:"key_as_string"`
+		}
 	}
-	defer res.Body.Close()
-
-	if res.IsError() {
-		return nil, fmt.Errorf("search request failed: %s", res.String())
+	type histogram struct{ Histogram series }
+	var result struct {
+		Likes count
+		Views struct {
+			count
+			Unique                                        struct{ Value int64 } `json:"unique_users"`
+			Countries, Cities, Platforms, ISPs, Referrers series
+			Daily                                         histogram `json:"daily_activity"`
+			Hourly                                        histogram `json:"hourly_activity"`
+			Realtime                                      histogram `json:"realtime_views"`
+			Monthly                                       series    `json:"monthly_activity"`
+		}
+		Durations struct {
+			count
+			Valid        count `json:"valid_views"`
+			Bounces      count
+			Average      struct{ Value float64 } `json:"avg_read_time"`
+			Distribution series                  `json:"read_time_dist"`
+		}
 	}
-
-	var result map[string]interface{}
-	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
-		return nil, fmt.Errorf("failed to decode search response: %w", err)
+	v, d := &result.Views, &result.Durations
+	analytics := &BlogAnalytics{}
+	if indices != "" {
+		if err := db.readAggregations(ctx, indices, query, &result); err != nil {
+			return nil, err
+		}
+		if result.Likes.N == nil || v.N == nil || d.N == nil || d.Valid.N == nil || d.Bounces.N == nil {
+			return nil, fmt.Errorf("incomplete article counts")
+		}
+		analytics.TotalReads, analytics.TotalLikes, analytics.UniqueReaders = *v.N, *result.Likes.N, v.Unique.Value
+		analytics.ValidViews, analytics.Bounces, analytics.AvgReadTimeMs = *d.Valid.N, *d.Bounces.N, d.Average.Value
 	}
-
-	aggregations, ok := result["aggregations"].(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("aggregations not found in response")
-	}
-
-	analytics := &BlogAnalytics{
-		Countries:            make(map[string]int64),
-		Referrers:            make(map[string]int64),
-		Platforms:            make(map[string]int64),
-		Cities:               make(map[string]int64),
-		ISPs:                 make(map[string]int64),
-		DailyActivity:        make(map[string]int64),
-		HourlyActivity:       make(map[string]int64),
-		MonthlyActivity:      make(map[string]int64),
-		ReadTimeDistribution: make(map[string]int64),
-		RealtimeViews:        make(map[string]int64),
-	}
-
-	extractBuckets := func(aggMap map[string]interface{}, aggName string, targetMap map[string]int64) {
-		if agg, ok := aggMap[aggName].(map[string]interface{}); ok {
-			if buckets, ok := agg["buckets"].([]interface{}); ok {
-				for _, b := range buckets {
-					bucket := b.(map[string]interface{})
-					var key string
-					if k, ok := bucket["key_as_string"].(string); ok {
-						key = k
-					} else if k, ok := bucket["key"].(string); ok {
-						key = k
-					} else {
-						key = fmt.Sprintf("%v", bucket["key"])
-					}
-					docCount := int64(bucket["doc_count"].(float64))
-					targetMap[key] = docCount
-				}
+	for _, target := range []struct {
+		data series
+		out  *map[string]int64
+	}{
+		{v.Countries, &analytics.Countries}, {v.Cities, &analytics.Cities},
+		{v.Platforms, &analytics.Platforms}, {v.ISPs, &analytics.ISPs}, {v.Referrers, &analytics.Referrers},
+		{v.Daily.Histogram, &analytics.DailyActivity}, {v.Hourly.Histogram, &analytics.HourlyActivity},
+		{v.Monthly, &analytics.MonthlyActivity}, {v.Realtime.Histogram, &analytics.RealtimeViews},
+		{d.Distribution, &analytics.ReadTimeDistribution},
+	} {
+		if indices != "" && target.data.Buckets == nil {
+			return nil, fmt.Errorf("missing article buckets")
+		}
+		values := make(map[string]int64, len(target.data.Buckets))
+		for _, b := range target.data.Buckets {
+			if b.N == nil || b.Key == nil && b.Formatted == nil {
+				return nil, fmt.Errorf("invalid article bucket")
 			}
-		}
-	}
-
-	// Parse Likes
-	if likesAgg, ok := aggregations["likes"].(map[string]interface{}); ok {
-		if docCount, ok := likesAgg["doc_count"].(float64); ok {
-			analytics.TotalLikes = int64(docCount)
-		}
-	}
-
-	// Parse Views and nested aggregations
-	if viewsAgg, ok := aggregations["views"].(map[string]interface{}); ok {
-		if docCount, ok := viewsAgg["doc_count"].(float64); ok {
-			analytics.TotalReads = int64(docCount)
-		}
-
-		if uniqueUsers, ok := viewsAgg["unique_users"].(map[string]interface{}); ok {
-			if value, ok := uniqueUsers["value"].(float64); ok {
-				analytics.UniqueReaders = int64(value)
+			key := fmt.Sprint(b.Key)
+			if b.Formatted != nil {
+				key = *b.Formatted
 			}
+			values[key] = *b.N
 		}
-
-		extractBuckets(viewsAgg, "countries", analytics.Countries)
-		extractBuckets(viewsAgg, "referrers", analytics.Referrers)
-		extractBuckets(viewsAgg, "platforms", analytics.Platforms)
-		extractBuckets(viewsAgg, "cities", analytics.Cities)
-		extractBuckets(viewsAgg, "isps", analytics.ISPs)
-		extractBuckets(viewsAgg, "monthly_activity", analytics.MonthlyActivity)
-
-		// daily_activity and hourly_activity are nested under filter aggs
-		if dailyAgg, ok := viewsAgg["daily_activity"].(map[string]interface{}); ok {
-			extractBuckets(dailyAgg, "histogram", analytics.DailyActivity)
-		}
-		if hourlyAgg, ok := viewsAgg["hourly_activity"].(map[string]interface{}); ok {
-			extractBuckets(hourlyAgg, "histogram", analytics.HourlyActivity)
-		}
-
-		// Realtime views is nested deeper
-		if realtime, ok := viewsAgg["realtime_views"].(map[string]interface{}); ok {
-			extractBuckets(realtime, "histogram", analytics.RealtimeViews)
-		}
+		*target.out = values
 	}
-
-	// Parse Durations
-	if durationsAgg, ok := aggregations["durations"].(map[string]interface{}); ok {
-		if validViews, ok := durationsAgg["valid_views"].(map[string]interface{}); ok {
-			if docCount, ok := validViews["doc_count"].(float64); ok {
-				analytics.ValidViews = int64(docCount)
-			}
-		}
-
-		if bounces, ok := durationsAgg["bounces"].(map[string]interface{}); ok {
-			if docCount, ok := bounces["doc_count"].(float64); ok {
-				analytics.Bounces = int64(docCount)
-			}
-		}
-
-		if avgTime, ok := durationsAgg["avg_read_time"].(map[string]interface{}); ok {
-			if val, ok := avgTime["value"].(float64); ok {
-				analytics.AvgReadTimeMs = val
-			}
-		}
-		extractBuckets(durationsAgg, "read_time_dist", analytics.ReadTimeDistribution)
+	if indices == "" {
+		// The range aggregation returns these buckets even for an empty report.
+		analytics.ReadTimeDistribution = map[string]int64{"<30s": 0, "30s-1m": 0, "1m-3m": 0, ">3m": 0}
 	}
-
 	return analytics, nil
 }
 

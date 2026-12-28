@@ -29,6 +29,10 @@ The browser choice is off by default. A user can enable it at /cookies. Article 
 
 Leave ACTIVITY_GEOIP_PIPELINE unset unless a tested, local Elasticsearch ingest pipeline is available on all ingest nodes. Use a locally provisioned city database and a geoip processor on network_prefix. Map country_name to country and city_name to city, suppress missing fields and remove temporary lookup data. Verify a masked public address, missing city and missing database with the simulate API before setting the pipeline name. A nonexistent named pipeline rejects opted-in public writes. No IP lookup service is called. Historical city data remains visible.
 
+## Article stats
+
+An aggregation on `_index` first finds activity indices for the requested article, including legacy daily indices. It can use the Elasticsearch shard request cache without storing a second copy of analytics. The full report runs only on matching indices. Truncated or oversized index lists fall back to the original wildcard. Both searches share the Gateway deadline. Timeouts and shard failures return a retryable error. A zero count requires a successful search.
+
 References include [shard sizing](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/size-shards), [snapshot and restore](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore) and the [GeoIP processor](https://www.elastic.co/docs/reference/enrich-processor/geoip-processor).
 
 ## Gateway readiness

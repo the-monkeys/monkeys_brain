@@ -33,7 +33,11 @@ func (db *ActivityDB) staffReads(ctx context.Context, window, articleID, account
 	}
 	query := readAgg{"size": 0, "track_total_hits": false, "timeout": "4s", "query": readAgg{"bool": readAgg{"filter": filters}}, "aggs": aggs}
 	// Exclude legacy daily shards but keep all months for delayed receipt delivery.
-	res, err := db.performSearch(ctx, staffIndices, query)
+	return db.readAggregations(ctx, staffIndices, query, output)
+}
+
+func (db *ActivityDB) readAggregations(ctx context.Context, indices string, query readAgg, output any) error {
+	res, err := db.performSearch(ctx, indices, query)
 	if err != nil {
 		return err
 	}
