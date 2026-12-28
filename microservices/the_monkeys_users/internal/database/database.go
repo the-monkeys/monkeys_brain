@@ -103,6 +103,7 @@ type UserDb interface {
 	AdminFlagUser(ctx context.Context, username, flagType, reason string, actor *pb.AdminActor) error
 	AdminUnflagUser(ctx context.Context, username, flagType, reason string, actor *pb.AdminActor) error
 	AdminSuspendUser(ctx context.Context, username, reason string, actor *pb.AdminActor) error
+	AdminActiveUsers(ctx context.Context, req *pb.AdminActiveUsersReq) (*pb.AdminActiveUsersResp, error)
 	AdminUserStats(ctx context.Context) (*pb.AdminUserStatsResp, error)
 	AdminListBlogs(ctx context.Context, q, status string, limit, offset int32) ([]*pb.AdminBlogRow, int32, error)
 	AdminBlogStats(ctx context.Context) (*pb.AdminBlogStatsResp, error)

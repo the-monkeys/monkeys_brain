@@ -1,0 +1,66 @@
+-- From internal/database against a migrated test DB:
+-- psql -X -v ranking="$(cat participation.sql)" -f testdata/participation.psql
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL search_path=pg_temp,pg_catalog;
+SET LOCAL TIME ZONE 'America/New_York';
+SELECT format('CREATE TEMP TABLE %I AS SELECT * FROM public.%I WITH NO DATA', t, t)
+FROM unnest(string_to_array('user_account,user_status,user_role,user_admin_flags,user_auth_info,email_validation_status,groups,group_admin_flags,blog,blog_admin_flags,co_author_permissions,blog_comments,discussion_posts,discussion_replies,events,event_admin_flags,event_attendees', ',')) t
+\gexec
+
+INSERT INTO user_status(id,status) VALUES (1,'Active'),(2,'suspended');
+INSERT INTO user_role(id,role_desc) VALUES (1,'Viewer'),(2,'Admin');
+INSERT INTO user_account (id,account_id,username,user_status,role_id)
+ SELECT n,'u'||n,'member'||n,CASE WHEN n=7 THEN 2 ELSE 1 END,CASE WHEN n=8 THEN 2 ELSE 1 END FROM generate_series(1,9) n;
+INSERT INTO user_admin_flags(user_id,flag_type) VALUES(6,'spam'),(9,'bot');
+INSERT INTO email_validation_status(id,status) VALUES(2,'Verified');
+INSERT INTO user_auth_info(user_id,email_validation_status) VALUES(1,2);
+INSERT INTO groups (id,organizer_id,created_at,visibility,status) VALUES
+ (1,5,'2026-12-09','private','published'),(2,5,'2026-12-09','public','published');
+INSERT INTO group_admin_flags(group_id) VALUES(2);
+INSERT INTO blog (id,blog_id,user_id,status,audience,created_at)
+ SELECT n,'b'||n,2,'Published','public','2026-12-04'::timestamp FROM generate_series(1,8) n;
+INSERT INTO blog(id,blog_id,user_id,status,audience,created_at,group_id) VALUES
+ (9,'b9',5,'Draft','public','2026-12-04',NULL),(10,'b10',5,'Published','public','2026-12-04',1),
+ (11,'b11',5,'Published','public','2026-12-04',2),(12,'b12',5,'Published','public','2026-12-04',NULL),
+ (13,'b13',5,'Published','public','2026-11-30 18:29:59',NULL),(14,'b14',5,'Published','public','2026-12-22 18:30:00',NULL);
+INSERT INTO blog_admin_flags(blog_id) VALUES (12);
+INSERT INTO co_author_permissions(blog_id,co_author_id) VALUES (1,5);
+INSERT INTO blog_comments(blog_id,user_id,created_at) VALUES (1,5,'2026-12-08'),(1,2,'2026-12-08'),(1,3,'2026-12-02'),(1,3,'2026-12-02');
+INSERT INTO discussion_posts(id,public_id,author_id,created_at,status,audience) VALUES
+ (1,'p1',8,'2026-12-01 00:00+05:30','visible','public'),(2,'p2',5,'2026-12-08 00:00+05:30','hidden','public');
+INSERT INTO discussion_replies(author_id,post_id,created_at,status) VALUES (5,1,'2026-12-06 00:00+05:30','removed'),(5,2,'2026-12-07 00:00+05:30','visible');
+INSERT INTO events(id,organizer_id,created_at,visibility,status) VALUES (1,8,'2026-12-02','public','completed');
+INSERT INTO event_attendees(event_id,user_id,status,attendance_status,checked_in_at) VALUES
+ (1,4,'confirmed','checked_in','2026-12-03'),(1,5,'confirmed','registered',NULL);
+
+PREPARE ranking(timestamptz,timestamptz,jsonb,int) AS :ranking
+;
+CREATE TEMP TABLE actual(total,place,tied,username,name,verified,days,points,articles,discussions,posts,replies,community)
+AS EXECUTE ranking('2026-12-01 00:00+05:30','2026-12-23 00:00+05:30', '[
+  {"account_id":"u1","day":"2026-12-01","kind":"read_duration","item":"b1"},
+  {"account_id":"u1","day":"2026-12-01","kind":"read_duration","item":"b1"},
+  {"account_id":"u1","day":"2026-12-02","kind":"discussion_duration","item":"p1"},
+  {"account_id":"u2","day":"2026-12-09","kind":"read_duration","item":"b2"},
+  {"account_id":"u3","day":"2026-12-01","kind":"read_duration","item":"b9"},
+  {"account_id":"u3","day":"2026-12-01","kind":"read_duration","item":"b10"},
+  {"account_id":"u3","day":"2026-12-01","kind":"read_duration","item":"b11"},
+  {"account_id":"u3","day":"2026-12-01","kind":"read_duration","item":"b12"},
+  {"account_id":"u5","day":"2026-12-01","kind":"discussion_duration","item":"p2"},
+  {"account_id":"u5","day":"2026-12-01","kind":"read_duration","item":"b1"},
+  {"account_id":"u6","day":"2026-12-01","kind":"read_duration","item":"b1"},
+  {"account_id":"u7","day":"2026-12-01","kind":"read_duration","item":"b1"},
+  {"account_id":"u8","day":"2026-12-01","kind":"read_duration","item":"b1"},
+  {"account_id":"u9","day":"2026-12-01","kind":"read_duration","item":"b1"}
+]',25);
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM actual) <> 4 OR EXISTS (
+    VALUES (4,1,1,'member1','',true,2,2,1,1,0,0,0),
+           (4,2,1,'member2','',false,1,5,0,0,8,0,0),
+           (4,3,2,'member3','',false,1,1,0,0,0,1,0),
+           (4,3,2,'member4','',false,1,1,0,0,0,0,1)
+    EXCEPT SELECT * FROM actual
+  ) THEN RAISE EXCEPTION 'unexpected activity ranking'; END IF;
+END $$;
+ROLLBACK;

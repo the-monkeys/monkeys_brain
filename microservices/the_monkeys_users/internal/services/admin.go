@@ -88,3 +88,7 @@ func (us *UserSvc) AdminWriteAudit(ctx context.Context, req *pb.AdminWriteAuditR
 	}
 	return &pb.AdminUserActionResp{Message: "audited", Success: true}, nil
 }
+
+func (us *UserSvc) AdminActiveUsers(ctx context.Context, req *pb.AdminActiveUsersReq) (*pb.AdminActiveUsersResp, error) {
+	return us.dbConn.AdminActiveUsers(ctx, req)
+}

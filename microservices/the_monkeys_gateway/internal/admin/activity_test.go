@@ -85,15 +85,17 @@ func TestStaffActivityBoundary(t *testing.T) {
 		})
 		registerStaffRoutes(group, &AdminServiceClient{Activity: stub}, log)
 		if tc.want != 200 {
-			check := httptest.NewRequest("GET", "/api/v1/admin/activity/referrals?range="+tc.window, nil)
-			check.RemoteAddr = tc.peer
-			if tc.forwarded != "" {
-				check.Header.Set("X-Forwarded-For", tc.forwarded)
-			}
-			out := httptest.NewRecorder()
-			r.ServeHTTP(out, check)
-			if out.Code != tc.want || stub.calls != 0 {
-				t.Fatalf("referrals %d, want %d", out.Code, tc.want)
+			for _, suffix := range []string{"referrals?range=" + tc.window, "most-active?period=" + tc.window} {
+				check := httptest.NewRequest("GET", "/api/v1/admin/activity/"+suffix, nil)
+				check.RemoteAddr = tc.peer
+				if tc.forwarded != "" {
+					check.Header.Set("X-Forwarded-For", tc.forwarded)
+				}
+				out := httptest.NewRecorder()
+				r.ServeHTTP(out, check)
+				if out.Code != tc.want || stub.calls != 0 {
+					t.Fatalf("%s: %d, want %d", suffix, out.Code, tc.want)
+				}
 			}
 		}
 		req := httptest.NewRequest("GET", "/api/v1/admin/activity?range="+tc.window, nil)

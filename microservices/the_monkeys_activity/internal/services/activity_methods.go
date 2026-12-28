@@ -202,7 +202,7 @@ func (s *ActivityServiceServer) GetContentAnalytics(ctx context.Context, req *pb
 	)
 
 	switch req.GetContentType() {
-	case "staff_article_activity", "staff_article_readers", "staff_article_opens", "staff_referrals",
+	case "staff_article_activity", "staff_article_readers", "staff_article_opens", "staff_referrals", "staff_active_users",
 		"staff_discussion_activity", "staff_discussion_readers", "staff_discussion_opens":
 		scope := analytics.Article
 		if strings.HasPrefix(req.GetContentType(), "staff_discussion_") {
@@ -212,6 +212,8 @@ func (s *ActivityServiceServer) GetContentAnalytics(ctx context.Context, req *pb
 		var data map[string]any
 		var err error
 		switch req.GetContentType() {
+		case "staff_active_users":
+			data, err = s.db.ActiveReads(ctx, req.GetTimeRange(), time.Now())
 		case "staff_referrals":
 			data, err = s.db.ReferralReport(ctx, req.GetTimeRange(), req.GetContentId(), req.GetAuthorId())
 		case "staff_article_opens", "staff_discussion_opens":

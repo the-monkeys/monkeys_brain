@@ -1,0 +1,53 @@
+package database
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"time"
+
+	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_user/pb"
+	"github.com/the-monkeys/the_monkeys/common/analytics"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+//go:embed participation.sql
+var participationSQL string
+
+func (uh *uDBHandler) AdminActiveUsers(ctx context.Context, req *pb.AdminActiveUsersReq) (*pb.AdminActiveUsersResp, error) {
+	at := time.UnixMilli(req.GetAsOfMs())
+	start, ok := analytics.PeriodStart(req.GetPeriod(), at)
+	invalid := status.Error(codes.InvalidArgument, "invalid activity window or read")
+	if !ok || req.GetAsOfMs() <= 0 || len(req.GetReads()) > analytics.MaxActiveReads {
+		return nil, invalid
+	}
+	first, last := start.Format(time.DateOnly), at.In(analytics.ActivityZone).Format(time.DateOnly)
+	for _, r := range req.Reads {
+		if r.GetAccountId() == "" || r.Item == "" || r.Day < first || r.Day > last || (r.Kind != analytics.Article.Duration && r.Kind != analytics.Discussion.Duration) {
+			return nil, invalid
+		}
+	}
+	payload := "[]"
+	if len(req.Reads) > 0 {
+		b, err := json.Marshal(req.Reads)
+		if err != nil {
+			return nil, err
+		}
+		payload = string(b)
+	}
+	rows, err := uh.db.QueryContext(ctx, participationSQL, start, at, payload, analytics.ActivityLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	res := &pb.AdminActiveUsersResp{}
+	for rows.Next() {
+		m := new(pb.AdminActiveMember)
+		if err := rows.Scan(&res.Total, &m.Rank, &m.Tied, &m.Username, &m.Name, &m.EmailVerified, &m.Days, &m.Points, &m.ArticlesRead, &m.DiscussionsRead, &m.Posts, &m.Replies, &m.Community); err != nil {
+			return nil, err
+		}
+		res.Members = append(res.Members, m)
+	}
+	return res, rows.Err()
+}

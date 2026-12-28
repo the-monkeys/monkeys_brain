@@ -28,6 +28,7 @@ import (
 )
 
 type AdminServiceClient struct {
+	Participation   userpb.StaffParticipationClient
 	DiscussionStats func(context.Context, string) (int32, int32, bool)
 	ReadDetails     *readdetail.Store
 	Activity        activitypb.ActivityServiceClient
@@ -39,14 +40,14 @@ type AdminServiceClient struct {
 	logger          *zap.SugaredLogger
 }
 
-func NewAdminServiceClient(cfg *config.Config, log *zap.SugaredLogger) userpb.UserServiceClient {
+func newAdminClients(cfg *config.Config, log *zap.SugaredLogger) (userpb.UserServiceClient, userpb.StaffParticipationClient) {
 	userService := fmt.Sprintf("%s:%d", cfg.Microservices.TheMonkeysUser, cfg.Microservices.UserPort)
 	cc, err := grpc.NewClient(userService, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		log.Errorf("cannot dial to grpc user server for admin: %v", err)
 	}
 	log.Infof("✅ admin service is dialing to user rpc server at: %v", cfg.Microservices.TheMonkeysUser)
-	return userpb.NewUserServiceClient(cc)
+	return userpb.NewUserServiceClient(cc), userpb.NewStaffParticipationClient(cc)
 }
 
 // LocalNetworkMiddleware restricts access to RFC1918 / loopback peers.
@@ -155,8 +156,9 @@ func AdminKeyMiddleware(adminKey string, log *zap.SugaredLogger) gin.HandlerFunc
 }
 
 func RegisterAdminRouter(router *gin.Engine, cfg *config.Config, authClient *auth.ServiceClient, eventClient pb.EventServiceClient, blogClient blogpb.BlogServiceClient, groupClient grouppb.GroupServiceClient, logg *zap.SugaredLogger) *AdminServiceClient {
+	users, participation := newAdminClients(cfg, logg)
 	asc := &AdminServiceClient{
-		Client: NewAdminServiceClient(cfg, logg),
+		Client: users, Participation: participation,
 		Events: eventClient,
 		Blogs:  blogClient,
 		Groups: groupClient,
