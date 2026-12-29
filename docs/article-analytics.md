@@ -59,7 +59,9 @@ The query reads monthly activity indices and counts only receipt-backed events. 
 
 Add `&article_id=lxd9so` to restrict both opens and durations to one exact article ID. The response echoes the ID. Upgrade Activity before Gateway, then the staff desk. Each consumer rejects a missing or mismatched article ID to prevent site totals appearing in an article report. Empty results mean no matching reads in this window. This query does not check whether the post exists or increment its read count.
 
-The staff report skips legacy daily indices because receipt-backed reads began with the monthly writer. Preserve the monthly `activity-events_YYYY-MM` naming during restores. Historical stats and Trending still include legacy indices.
+The verified report skips legacy daily indices because receipt-backed reads began with the monthly writer. Preserve the monthly `activity-events_YYYY-MM` naming during restores. The staff article summary separately returns `historical_opens` for the selected range and optional article ID. This count covers `read_blog` lookups without an `r1-` receipt, excluding records flagged as bots. The count-only query checks daily and monthly indices in the relevant UTC months. A missing count means unavailable, including on timeout or partial shard failure. A successful empty count is zero.
+
+Legacy lookups can include server requests or link previews. They contribute no reader, timing, audience or reward metrics. Public article stats already include both methods in the lifetime read count. Changing the staff range does not change that public total. Trending and discussion reporting are unchanged.
 
 The LAN-only `/api/v1/admin/activity/readers` route requires both activity and user read access. It accepts the same article and range filters plus an optional exact account ID. The companion `/activity/readers/search?q=...` resolves active users by name or username. The Gateway joins names by ID in one batch and strips internal join IDs from the legacy public active-users response. Deploy the Gateway before the updated User service, then the staff desk. Until the User service returns join keys the named report is unavailable.
 

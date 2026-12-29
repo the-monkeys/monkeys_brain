@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/the-monkeys/the_monkeys/common/analytics"
 )
@@ -21,6 +22,48 @@ func (db *ActivityDB) ReadReport(scope analytics.ReadScope) ReadReport {
 }
 
 const staffIndices = ActivityEventIndex + "_*,-" + ActivityEventIndex + "_*-*-*"
+
+// Historical page lookups have no read receipt. Keep their lightweight count
+// separate so old shards cannot affect verified audiences or reader rankings.
+func (db *ActivityDB) historicalOpens(ctx context.Context, window, contentID string) *int64 {
+	// This second query is optional. Leave time to return the verified report
+	// even if older indices are cold or the first search used most of the RPC.
+	const budget = 1500 * time.Millisecond
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < budget+250*time.Millisecond {
+		return nil
+	}
+	days := map[string]int{"24h": 1, "7d": 7, "30d": 30}[window]
+	if days == 0 {
+		return nil
+	}
+	filters := []readAgg{
+		{"range": readAgg{"@timestamp": readAgg{"gte": "now-" + window, "lte": "now"}}},
+		{"term": readAgg{"action.keyword": analytics.Article.Open}},
+	}
+	if contentID != "" {
+		filters = append(filters, readAgg{"term": readAgg{"resource_id.keyword": contentID}})
+	}
+	exclude := []readAgg{
+		{"prefix": readAgg{"session_id.keyword": analytics.Article.Prefix}},
+		{"term": readAgg{"client_info.is_bot": true}},
+	}
+	query := readAgg{
+		"size": 0, "track_total_hits": false, "timeout": "1s",
+		"query": readAgg{"bool": readAgg{"filter": filters, "must_not": exclude}},
+		"aggs":  readAgg{"historical": readAgg{"filter": readAgg{"match_all": readAgg{}}}},
+	}
+	var result struct {
+		Historical struct {
+			Count *int64 `json:"doc_count"`
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	if err := db.readAggregations(ctx, activityMonths(time.Now(), days), query, &result); err != nil {
+		return nil
+	}
+	return result.Historical.Count
+}
 
 // Both reports use identical receipt, article and time boundaries, without hits.
 func (db ReadReport) staffReads(ctx context.Context, window, contentID, accountID string, aggs readAgg, output any) error {
@@ -188,6 +231,11 @@ func (db ReadReport) StaffActivity(ctx context.Context, window, contentID string
 	}
 	data := summary(o.Diagnostics)
 	data["opens"], data["signed"], data["readers"] = o.N, o.Signed.N, o.Readers.Value
+	if db.scope == analytics.Article {
+		if n := db.historicalOpens(ctx, window, contentID); n != nil {
+			data["historical_opens"] = *n
+		}
+	}
 	data["engaged"], data["durations"], data["average_ms"] = d.Engaged.N, d.N, avg
 	data[db.scope.Name+"s"], data["timeline"] = rows(o.Articles), rows(o.Timeline)
 	if contentID != "" || db.scope == analytics.Discussion {
