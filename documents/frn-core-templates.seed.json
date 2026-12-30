@@ -190,15 +190,6 @@
       "metadata": { "category": "security", "priority": "high" }
     },
     {
-      "name": "login_detected_email",
-      "channel": "email",
-      "locale": "en",
-      "subject": "New login to your account",
-      "body": "We detected a new login from {{.client}} ({{.ip_address}}) via {{.login_method}}. If this was not you, open your <a href=\"{{.settings_url}}\">account settings</a>.",
-      "variables": ["client", "ip_address", "login_method", "settings_url"],
-      "metadata": { "category": "security", "priority": "high" }
-    },
-    {
       "name": "password_reset_requested_inapp",
       "channel": "in_app",
       "locale": "en",

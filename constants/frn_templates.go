@@ -30,7 +30,6 @@ const (
 	FRNTplEmailVerifiedInApp    = "email_verified_inapp"
 	FRNTplLoginDetectedInApp    = "login_detected_inapp"
 	FRNTplLoginDetectedSSE      = "login_detected_sse"
-	FRNTplLoginDetectedEmail    = "login_detected_email"
 	FRNTplPasswordResetReqInApp = "password_reset_requested_inapp"
 	FRNTplPasswordResetReqEmail = "password_reset_requested_email"
 	FRNTplEmailChangedInApp     = "email_changed_inapp"

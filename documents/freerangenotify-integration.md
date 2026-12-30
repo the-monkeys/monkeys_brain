@@ -10,7 +10,7 @@ This document covers the complete integration of **FreeRangeNotify (FRN)** into 
 2. [Infrastructure & Environment Setup](#2-infrastructure--environment-setup)
 3. [Backend: Notification Microservice](#3-backend-notification-microservice)
 4. [Backend: Gateway Proxy Routes](#4-backend-gateway-proxy-routes)
-5. [Template Seeding (26 Templates)](#5-template-seeding-26-templates)
+5. [Template Seeding (Core Templates)](#5-template-seeding-core-templates)
 6. [User Migration (132 Users)](#6-user-migration-132-users)
 7. [Frontend: SSE + In-App Notification Dropdown](#7-frontend-sse--in-app-notification-dropdown)
 8. [FRN-Side Changes Required](#8-frn-side-changes-required)
@@ -275,24 +275,24 @@ This line was previously commented out and had to be uncommented along with the 
 
 ---
 
-## 5. Template Seeding (26 Templates)
+## 5. Template Seeding (Core Templates)
 
 ### 5.1 Template Constants
 
 **File:** `constants/frn_templates.go`
 
-26 template name constants across 4 categories:
+Selected core template names across four categories:
 
 | Category | Templates | Channels |
 |----------|-----------|----------|
 | **Social** (5) | `new_follower_inapp`, `new_follower_sse`, `new_comment_inapp`, `new_comment_sse`, `blog_liked_inapp` | in_app, sse |
 | **Collaboration** (8) | `coauthor_invite_inapp/sse/email`, `coauthor_accept_inapp/sse`, `coauthor_decline_inapp`, `coauthor_removed_inapp/sse` | in_app, sse, email |
 | **Content** (2) | `blog_published_coauthor_inapp`, `blog_published_coauthor_sse` | in_app, sse |
-| **Security** (11) | `password_changed_inapp/email`, `email_verified_inapp`, `login_detected_inapp/sse/email`, `password_reset_requested_inapp/email`, `email_changed_inapp/email`, `username_changed_inapp` | in_app, sse, email |
+| **Security** (10) | `password_changed_inapp/email`, `email_verified_inapp`, `login_detected_inapp/sse`, `password_reset_requested_inapp/email`, `email_changed_inapp/email`, `username_changed_inapp` | in_app, sse, email |
 
 ### 5.2 Seeding via API
 
-All 26 templates were seeded using FRN's bulk seed endpoint. The endpoint is **idempotent** — re-running returns `"skipped": 26` if templates already exist.
+The example below uses the create-only seed endpoint. Existing templates are skipped. Routine sign-ins use only in-app and SSE delivery. Leave any previously installed login email template in place.
 
 ```powershell
 $headers = @{ "X-API-Key" = "<FRN_API_KEY>" }
@@ -320,7 +320,6 @@ $body = @'
     {"name":"email_verified_inapp","channel":"in_app","category":"security","subject":"Welcome!","body":"Your email has been verified. Welcome to The Monkeys!","priority":"high"},
     {"name":"login_detected_inapp","channel":"in_app","category":"security","subject":"New Login Detected","body":"New login from {{.client}} ({{.ip_address}}) via {{.login_method}}","priority":"high"},
     {"name":"login_detected_sse","channel":"sse","category":"security","subject":"New Login Detected","body":"New login from {{.client}} ({{.ip_address}}) via {{.login_method}}","priority":"high"},
-    {"name":"login_detected_email","channel":"email","category":"security","subject":"New login to your account","body":"We detected a new login from {{.client}} ({{.ip_address}}) via {{.login_method}}. If this wasn't you, secure your account.","priority":"high"},
     {"name":"password_reset_requested_inapp","channel":"in_app","category":"security","subject":"Password Reset Requested","body":"A password reset was requested from {{.ip_address}}. If this wasn't you, ignore this.","priority":"high"},
     {"name":"password_reset_requested_email","channel":"email","category":"security","subject":"Password reset requested","body":"A password reset was requested for your account from {{.ip_address}}. If this wasn't you, ignore this email.","priority":"high"},
     {"name":"email_changed_inapp","channel":"in_app","category":"security","subject":"Email Changed","body":"Your email was changed to {{.new_email}}. If this wasn't you, contact support.","priority":"high"},
@@ -334,7 +333,7 @@ Invoke-RestMethod -Uri "http://localhost:8080/v1/templates/seed" `
   -Method POST -Headers $headers -ContentType "application/json" -Body $body
 ```
 
-**Response:** `{"created": 26, "skipped": 0}` on first run, `{"created": 0, "skipped": 26}` on re-run.
+The example contains 25 templates. Check that `errors` is zero and `created` plus `skipped` equals 25.
 
 Each template definition includes:
 - `name` — matches the constant in Go (e.g., `new_follower_inapp`)
@@ -557,7 +556,7 @@ Registered in `cmd/worker/main.go` after the SSE provider.
 | `CO_AUTHOR_BLOG_PUBLISHED` | co-author | `blog_published_coauthor_inapp` | `blog_published_coauthor_sse` | — | normal | content |
 | `PASSWORD_CHANGED` | self | `password_changed_inapp` | — | `password_changed_email` | high | security |
 | `EMAIL_VERIFIED` | self | `email_verified_inapp` | — | — | high | security |
-| `LOGIN_DETECTED` | self | `login_detected_inapp` | `login_detected_sse` | `login_detected_email` | high | security |
+| `LOGIN_DETECTED` | self | `login_detected_inapp` | `login_detected_sse` | — | high | security |
 | `PASSWORD_RESET_REQUESTED` | self | `password_reset_requested_inapp` | — | `password_reset_requested_email` | high | security |
 | `EMAIL_CHANGED` | self | `email_changed_inapp` | — | `email_changed_email` | high | security |
 | `USERNAME_CHANGED` | self | `username_changed_inapp` | — | — | normal | security |
@@ -634,7 +633,7 @@ Invoke-RestMethod -Uri "http://localhost:15672/api/exchanges/%2F/smart_monkey/pu
 | `microservices/the_monkeys_notification/internal/freerangenotify/client.go` | **New** — FRN SDK wrapper + `UpdateUserExternalID()` for username sync |
 | `microservices/the_monkeys_notification/internal/freerangenotify/notify.go` | **New** — Multi-channel dispatch (in_app + SSE + email) |
 | `microservices/the_monkeys_notification/internal/consumer/consumer.go` | **Rewritten** — 14 event handlers using FRN SDK; USERNAME_CHANGED also updates FRN external_id |
-| `constants/frn_templates.go` | **New** — 26 template name constants |
+| `constants/frn_templates.go` | **New** — template name constants |
 
 ### Frontend (local/the_monkeys)
 

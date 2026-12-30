@@ -251,7 +251,6 @@ func handleUserAction(user models.TheMonkeysMessage, log *zap.SugaredLogger, frn
 			UserID:   user.Username,
 			InAppTpl: constants.FRNTplLoginDetectedInApp,
 			SSETpl:   constants.FRNTplLoginDetectedSSE,
-			EmailTpl: constants.FRNTplLoginDetectedEmail,
 			Priority: "high",
 			Category: constants.FRNCategorySecurity,
 			Data: map[string]interface{}{
