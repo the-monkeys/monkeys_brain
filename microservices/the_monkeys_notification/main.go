@@ -71,7 +71,7 @@ func main() {
 
 	// Connect to rabbitmq server — consumer now calls FRN instead of PostgreSQL
 	qConn := rabbitmq.NewConnManager(cfg.RabbitMQ)
-	go consumer.ConsumeFromQueue(qConn, cfg.RabbitMQ, log, frn, blogTitle)
+	go consumer.ConsumeFromQueue(qConn, cfg.RabbitMQ, log, frn, blogTitle, consumer.NewDiscussionAlerts(db, cfg.Redis, frn, log))
 
 	// Background sync: ensure all existing Monkeys users are registered in FRN.
 	// Runs once at startup; skips users already in FRN (409). Non-blocking.

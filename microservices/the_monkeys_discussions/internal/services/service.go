@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_discussion/pb"
+	"github.com/the-monkeys/the_monkeys/common/interservice"
+	"github.com/the-monkeys/the_monkeys/constants"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_discussions/internal/database"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_discussions/internal/discussions"
 	"google.golang.org/grpc/codes"
@@ -22,11 +24,12 @@ const (
 // DiscussionService is the gRPC adapter over the discussions database.
 type DiscussionService struct {
 	pb.UnimplementedDiscussionServiceServer
-	db database.DiscussionDB
+	db     database.DiscussionDB
+	notify func(interservice.Message)
 }
 
-func NewDiscussionService(db database.DiscussionDB) *DiscussionService {
-	return &DiscussionService{db: db}
+func NewDiscussionService(db database.DiscussionDB, notify func(interservice.Message)) *DiscussionService {
+	return &DiscussionService{db: db, notify: notify}
 }
 
 func (s *DiscussionService) CreateDiscussion(ctx context.Context, req *pb.CreateDiscussionReq) (*pb.DiscussionResp, error) {
@@ -98,6 +101,9 @@ func (s *DiscussionService) ReplyToDiscussion(ctx context.Context, req *pb.Reply
 	if err != nil {
 		return nil, err
 	}
+	if s.notify != nil {
+		s.notify(interservice.Message{Action: constants.DISCUSSION_REPLY, AccountId: req.GetAccountId(), DiscussionID: req.GetPublicId(), ReplyID: reply.PublicID})
+	}
 	return &pb.ReplyDiscussionResp{Reply: replyProto(*reply)}, nil
 }
 
@@ -105,6 +111,9 @@ func (s *DiscussionService) LikeDiscussion(ctx context.Context, req *pb.Discussi
 	liked, err := s.db.LikeDiscussion(ctx, req.GetAccountId(), req.GetPublicId())
 	if err != nil {
 		return nil, err
+	}
+	if liked && s.notify != nil {
+		s.notify(interservice.Message{Action: constants.DISCUSSION_LIKE, AccountId: req.GetAccountId(), DiscussionID: req.GetPublicId()})
 	}
 	return &pb.LikeDiscussionResp{Liked: liked}, nil
 }

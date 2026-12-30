@@ -19,6 +19,8 @@ const (
 	PROFILE_UPDATE = "profile_update"
 
 	// Notification-specific actions (published to RoutingKeys[4])
+	DISCUSSION_LIKE          = "discussion_like"
+	DISCUSSION_REPLY         = "discussion_reply"
 	CO_AUTHOR_INVITE         = "co_author_invite"
 	CO_AUTHOR_ACCEPT         = "co_author_accept"
 	CO_AUTHOR_DECLINE        = "co_author_decline"

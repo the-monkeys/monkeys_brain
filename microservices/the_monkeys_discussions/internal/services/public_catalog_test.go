@@ -21,7 +21,7 @@ func (s *catalogDB) ListPublicDiscussionIDs(_ context.Context, before string) ([
 }
 func TestPublicCatalogRPCOnlyForwardsCursor(t *testing.T) {
 	db := &catalogDB{}
-	got, err := NewDiscussionService(db).PublicDiscussionCatalog(context.Background(), &pb.PublicDiscussionCatalogReq{BeforeId: "cursor"})
+	got, err := NewDiscussionService(db, nil).PublicDiscussionCatalog(context.Background(), &pb.PublicDiscussionCatalogReq{BeforeId: "cursor"})
 	if err != nil || db.before != "cursor" || len(got.GetDiscussionIds()) != 1 || got.GetNextCursor() != "safe" {
 		t.Fatalf("%v %v before=%q", got, err, db.before)
 	}

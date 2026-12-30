@@ -15,6 +15,7 @@ import (
 )
 
 type NotificationDB interface {
+	DiscussionParticipants(ctx context.Context, accountID, discussionID, replyID string) (actor, recipient string, nested bool, err error)
 	// Create Notification query
 	CreateNotification(accountID string, notificationName string, message string, relatedBlogID, relatedUserAccountID string, channelName string) error
 	GetUserNotifications(username string, limit int64, offset int64) ([]*models.Notification, error)

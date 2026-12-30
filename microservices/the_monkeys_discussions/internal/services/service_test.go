@@ -2,10 +2,13 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_discussion/pb"
+	"github.com/the-monkeys/the_monkeys/common/interservice"
+	"github.com/the-monkeys/the_monkeys/constants"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_discussions/internal/discussions"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -32,7 +35,7 @@ func TestCreateDiscussionMapsThePost(t *testing.T) {
 			PublicID: "r1", Body: "hi", Status: "visible", AuthorUsername: "bea", CreatedAt: when,
 		}},
 	}}
-	svc := NewDiscussionService(db)
+	svc := NewDiscussionService(db, nil)
 
 	res, err := svc.CreateDiscussion(context.Background(), &pb.CreateDiscussionReq{
 		AccountId: "acc-1",
@@ -67,7 +70,7 @@ func TestCreateDiscussionMapsThePost(t *testing.T) {
 
 func TestGetDiscussionPassesNotFoundThrough(t *testing.T) {
 	db := &stubDB{err: status.Error(codes.NotFound, "discussion not found")}
-	svc := NewDiscussionService(db)
+	svc := NewDiscussionService(db, nil)
 
 	_, err := svc.GetDiscussion(context.Background(), &pb.DiscussionActionReq{PublicId: "missing"})
 	if status.Code(err) != codes.NotFound {
@@ -77,7 +80,7 @@ func TestGetDiscussionPassesNotFoundThrough(t *testing.T) {
 
 func TestHideDiscussionUsesTheStaffPath(t *testing.T) {
 	db := &stubDB{post: &discussions.Post{PublicID: "abc", Status: "hidden"}}
-	svc := NewDiscussionService(db)
+	svc := NewDiscussionService(db, nil)
 	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(discussionActionHeader, discussionActionHide))
 
 	res, err := svc.DeleteDiscussion(ctx, &pb.DiscussionActionReq{AccountId: "staff", PublicId: "abc"})
@@ -94,7 +97,7 @@ func TestHideDiscussionUsesTheStaffPath(t *testing.T) {
 
 func TestDeleteDiscussionReturnsThePost(t *testing.T) {
 	db := &stubDB{post: &discussions.Post{PublicID: "abc", Status: "deleted", AuthorGone: true}}
-	svc := NewDiscussionService(db)
+	svc := NewDiscussionService(db, nil)
 
 	res, err := svc.DeleteDiscussion(context.Background(), &pb.DiscussionActionReq{
 		AccountId: "acc-1",
@@ -117,6 +120,7 @@ type stubDB struct {
 	err     error
 	deleted bool
 	hidden  bool
+	unlike  bool
 }
 
 func (s *stubDB) CreateDiscussion(_ context.Context, in discussions.CreateInput) (*discussions.Post, error) {
@@ -143,7 +147,7 @@ func (s *stubDB) ReplyToDiscussion(context.Context, discussions.ReplyInput) (*di
 }
 
 func (s *stubDB) LikeDiscussion(context.Context, string, string) (bool, error) {
-	return true, s.err
+	return !s.unlike, s.err
 }
 
 func (s *stubDB) EditDiscussion(context.Context, string, string, string) (*discussions.Post, error) {
@@ -166,4 +170,49 @@ func (s *stubDB) DiscussionSummary(context.Context, string, string) (*discussion
 }
 func (s *stubDB) VoteDiscussion(context.Context, string, string, []int32) (*discussions.Post, error) {
 	return s.post, s.err
+}
+
+func TestDiscussionAlertsOnlyForCommittedInteractions(t *testing.T) {
+	db := &stubDB{post: &discussions.Post{Replies: []discussions.Reply{{PublicID: "reply-id", Body: "private reply"}}}}
+	var alerts []interservice.Message
+	svc := NewDiscussionService(db, func(msg interservice.Message) {
+		raw, err := json.Marshal(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got interservice.Message
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		alerts = append(alerts, got)
+	})
+	ctx := context.Background()
+	like := &pb.DiscussionActionReq{AccountId: "actor", PublicId: "post-id"}
+	comment := &pb.ReplyDiscussionReq{AccountId: "actor", PublicId: "post-id", Body: "private reply", ParentPublicId: "parent"}
+	if _, err := svc.LikeDiscussion(ctx, like); err != nil {
+		t.Fatal(err)
+	}
+	db.unlike = true
+	if _, err := svc.LikeDiscussion(ctx, like); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ReplyToDiscussion(ctx, comment); err != nil {
+		t.Fatal(err)
+	}
+	db.err = status.Error(codes.PermissionDenied, "no access")
+	db.unlike = false
+	if _, err := svc.LikeDiscussion(ctx, like); err == nil {
+		t.Fatal("failed like accepted")
+	}
+	if _, err := svc.ReplyToDiscussion(ctx, comment); err == nil {
+		t.Fatal("failed reply accepted")
+	}
+	if len(alerts) != 2 || alerts[0].Action != constants.DISCUSSION_LIKE || alerts[0].ReplyID != "" || alerts[1].Action != constants.DISCUSSION_REPLY || alerts[1].ReplyID != "reply-id" {
+		t.Fatalf("unexpected alerts %+v", alerts)
+	}
+	for _, a := range alerts {
+		if a.AccountId != "actor" || a.DiscussionID != "post-id" || a.Username != "" || a.Email != "" || a.Notification != "" {
+			t.Fatalf("bad payload %+v", a)
+		}
+	}
 }

@@ -27,6 +27,8 @@ type Message struct {
 	Action              string    `json:"action,omitempty"`
 	Notification        string    `json:"notification,omitempty"`
 	UserStatus          string    `json:"user_status,omitempty"`
+	DiscussionID        string    `json:"discussion_id,omitempty"`
+	ReplyID             string    `json:"reply_id,omitempty"`
 	BlogId              string    `json:"blog_id,omitempty"`
 	BlogIds             []string  `json:"blog_ids,omitempty"`
 	BlogStatus          string    `json:"blog_status,omitempty"`
@@ -66,6 +68,8 @@ type messageDTO struct {
 	Action              string     `json:"action,omitempty"`
 	Notification        string     `json:"notification,omitempty"`
 	UserStatus          string     `json:"user_status,omitempty"`
+	DiscussionID        string     `json:"discussion_id,omitempty"`
+	ReplyID             string     `json:"reply_id,omitempty"`
 	BlogId              string     `json:"blog_id,omitempty"`
 	BlogIds             []string   `json:"blog_ids,omitempty"`
 	BlogStatus          string     `json:"blog_status,omitempty"`
@@ -107,6 +111,8 @@ func (m Message) MarshalJSON() ([]byte, error) {
 		Action:        m.Action,
 		Notification:  m.Notification,
 		UserStatus:    m.UserStatus,
+		DiscussionID:  m.DiscussionID,
+		ReplyID:       m.ReplyID,
 		BlogId:        m.BlogId,
 		BlogIds:       m.BlogIds,
 		BlogStatus:    m.BlogStatus,
@@ -161,6 +167,8 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 	m.Action = d.Action
 	m.Notification = d.Notification
 	m.UserStatus = d.UserStatus
+	m.DiscussionID = d.DiscussionID
+	m.ReplyID = d.ReplyID
 	m.BlogId = d.BlogId
 	m.BlogIds = d.BlogIds
 	m.BlogStatus = d.BlogStatus

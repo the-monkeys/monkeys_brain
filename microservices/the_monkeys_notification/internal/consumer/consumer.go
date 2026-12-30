@@ -16,7 +16,7 @@ import (
 	"go.uber.org/zap"
 )
 
-func ConsumeFromQueue(mgr *rabbitmq.ConnManager, conf config.RabbitMQ, log *zap.SugaredLogger, frn *freerangenotify.Client, blogTitle BlogTitleFn) {
+func ConsumeFromQueue(mgr *rabbitmq.ConnManager, conf config.RabbitMQ, log *zap.SugaredLogger, frn *freerangenotify.Client, blogTitle BlogTitleFn, discussions *DiscussionAlerts) {
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
@@ -25,11 +25,11 @@ func ConsumeFromQueue(mgr *rabbitmq.ConnManager, conf config.RabbitMQ, log *zap.
 		os.Exit(0)
 	}()
 
-	go consumeQueue(mgr, conf.Queues[4], log, frn, blogTitle)
+	go consumeQueue(mgr, conf.Queues[4], log, frn, blogTitle, discussions)
 	select {}
 }
 
-func consumeQueue(mgr *rabbitmq.ConnManager, queueName string, log *zap.SugaredLogger, frn *freerangenotify.Client, blogTitle BlogTitleFn) {
+func consumeQueue(mgr *rabbitmq.ConnManager, queueName string, log *zap.SugaredLogger, frn *freerangenotify.Client, blogTitle BlogTitleFn, discussions *DiscussionAlerts) {
 	backoff := time.Second
 
 	for {
@@ -68,7 +68,7 @@ func consumeQueue(mgr *rabbitmq.ConnManager, queueName string, log *zap.SugaredL
 				"account_id", user.AccountId,
 				"email", user.Email,
 			)
-			handleUserAction(user, log, frn, blogTitle)
+			handleUserAction(user, log, frn, blogTitle, discussions)
 		}
 
 		log.Warn("Notification consumer: channel closed, reconnecting...")
@@ -76,8 +76,19 @@ func consumeQueue(mgr *rabbitmq.ConnManager, queueName string, log *zap.SugaredL
 	}
 }
 
-func handleUserAction(user models.TheMonkeysMessage, log *zap.SugaredLogger, frn *freerangenotify.Client, blogTitle BlogTitleFn) {
+func handleUserAction(user models.TheMonkeysMessage, log *zap.SugaredLogger, frn *freerangenotify.Client, blogTitle BlogTitleFn, discussions *DiscussionAlerts) {
 	ctx := context.Background()
+	switch user.Action {
+	case constants.DISCUSSION_LIKE, constants.DISCUSSION_REPLY:
+		if err := discussions.deliver(ctx, user); err != nil {
+			log.Warnw("Discussion alert failed", "action", user.Action, "err", err)
+		}
+		return
+	case constants.USER_FOLLOWED, constants.BLOG_LIKE:
+		if user.Username == user.NewUsername {
+			return
+		}
+	}
 	title := resolveBlogTitle(ctx, user, blogTitle)
 
 	switch user.Action {
