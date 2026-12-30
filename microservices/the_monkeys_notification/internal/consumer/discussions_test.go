@@ -2,8 +2,12 @@ package consumer
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"strings"
 	"testing"
+	"text/template"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -26,6 +30,19 @@ func (c claims) Del(_ context.Context, keys ...string) *redis.IntCmd {
 }
 
 func TestDiscussionRoutingAndDeduplication(t *testing.T) {
+	seed, err := os.ReadFile("../../../../documents/frn-discussion-templates.seed.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var catalog struct {
+		Templates []struct{ Name, Channel, Locale, Subject, Body string }
+	}
+	if err := json.Unmarshal(seed, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Templates) != 6 {
+		t.Fatal("expected exactly three in-app and three SSE templates")
+	}
 	var deliveries []frn.NotificationSendParams
 	alerts := DiscussionAlerts{
 		participants: func(_ context.Context, actor, post, reply string) (string, string, bool, error) {
@@ -80,8 +97,28 @@ func TestDiscussionRoutingAndDeduplication(t *testing.T) {
 	} {
 		for j, ch := range []string{"in_app", "sse"} {
 			p := deliveries[2*i+j]
-			if p.Channel != ch || p.UserID != want.to || p.Data["actor_name"] != want.author || p.Data["discussion_action"] != want.action || p.Data["discussion_id"] != "visible" || p.Title == "" || p.Body == "" || p.Category != "social" {
+			if p.Channel != ch || p.UserID != want.to || p.Data["actor_name"] != want.author || p.Data["discussion_action"] != want.action || p.Data["discussion_id"] != "visible" || p.Title != "" || p.Body != "" || p.Category != "social" {
 				t.Fatalf("wrong alert: %+v", p)
+			}
+			name := "discussion_" + want.action + "_" + strings.ReplaceAll(ch, "_", "")
+			if p.TemplateID != name {
+				t.Fatalf("expected %s, got %s", name, p.TemplateID)
+			}
+			var rendered strings.Builder
+			for _, tpl := range catalog.Templates {
+				if tpl.Name == name && tpl.Channel == ch && tpl.Locale == "en" && tpl.Subject != "" {
+					body, err := template.New(name).Option("missingkey=error").Parse(tpl.Body)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := body.Execute(&rendered, p.Data); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			suffix := map[string]string{"like": " liked your discussion", "comment": " commented on your discussion", "reply": " replied to your comment"}
+			if rendered.String() != "@"+want.author+suffix[want.action] {
+				t.Fatalf("missing or incorrect %s: %q", name, rendered.String())
 			}
 			if want.id != "" && p.Data["reply_id"] != want.id {
 				t.Fatal("wrong reply")

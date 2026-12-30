@@ -277,6 +277,37 @@ This line was previously commented out and had to be uncommented along with the 
 
 ## 5. Template Seeding (Core Templates)
 
+### Discussion and login rollout
+
+Run these commands from the backend root before deploying the notification
+service. Use the existing Monkeys application's server-side `FRN_BASE_URL`
+(ending in `/v1`), `FRN_API_KEY` and `FRN_APP_ID` in the intended environment.
+Use a trusted private connection or HTTPS. Keep secrets out of commands and logs.
+Run this once per environment from a single operator session.
+
+```sh
+python3 scripts/deploy/seed_notification_templates.py
+python3 scripts/deploy/seed_notification_templates.py --apply
+python3 scripts/deploy/seed_notification_templates.py
+```
+
+The first command reads the active catalog and reports missing names. Confirm
+the target and review that list before applying. The second command submits only
+missing entries to `POST /v1/templates/seed`. It checks item errors even on HTTP
+201 and reads back the active templates. The last command should report
+`Active 8/8. Missing: none`. Stop on conflicts, errors or disabled names.
+After a partial failure, check again before retrying. The script never updates,
+deletes, reactivates or sends a notification. It expects an existing app with
+at least one active template, and checks the app ID against the configured key.
+
+The six [discussion templates](frn-discussion-templates.seed.json) pair in-app
+and SSE for likes, comments and replies. The other two come from the
+[core seed](frn-core-templates.seed.json) for login alerts. Leave any existing
+login email template installed. The consumer stops requesting it on deployment.
+Password changes and reset mail are unaffected. No global email setting changes.
+Rollback only requires reverting the notification service. Unused templates
+can stay in FreeRange Notify.
+
 ### 5.1 Template Constants
 
 **File:** `constants/frn_templates.go`

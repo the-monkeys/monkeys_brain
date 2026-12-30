@@ -50,15 +50,18 @@ func (a *DiscussionAlerts) deliver(ctx context.Context, msg models.TheMonkeysMes
 		return err
 	}
 
-	action, text := "like", " liked your discussion"
+	action := "like"
+	inApp, sse := constants.FRNTplDiscussionLikeInApp, constants.FRNTplDiscussionLikeSSE
 	key := "notifications:discussion:like:" + msg.DiscussionID + ":" + msg.AccountId
 	data := map[string]any{"actor_name": actor, "discussion_id": msg.DiscussionID}
 	if reply {
 		key = "notifications:discussion:reply:" + msg.ReplyID
 		data["reply_id"] = msg.ReplyID
-		action, text = "comment", " commented on your discussion"
+		action = "comment"
+		inApp, sse = constants.FRNTplDiscussionCommentInApp, constants.FRNTplDiscussionCommentSSE
 		if nested {
-			action, text = "reply", " replied to your comment"
+			action = "reply"
+			inApp, sse = constants.FRNTplDiscussionReplyInApp, constants.FRNTplDiscussionReplySSE
 		}
 	}
 	data["discussion_action"] = action
@@ -72,7 +75,7 @@ func (a *DiscussionAlerts) deliver(ctx context.Context, msg models.TheMonkeysMes
 	}
 	params := frn.NotificationSendParams{
 		UserID: recipient, Channel: "in_app", Category: constants.FRNCategorySocial,
-		Title: "Discussion activity", Body: "@" + actor + text, Priority: "normal", Data: data,
+		TemplateID: inApp, Priority: "normal", Data: data,
 	}
 	if err = a.send(ctx, params); err != nil {
 		if claimed {
@@ -81,6 +84,6 @@ func (a *DiscussionAlerts) deliver(ctx context.Context, msg models.TheMonkeysMes
 		return err
 	}
 	// The bell uses SSE only to refresh the persisted in-app list.
-	params.Channel = "sse"
+	params.Channel, params.TemplateID = "sse", sse
 	return a.send(ctx, params)
 }

@@ -10,6 +10,13 @@ const (
 	FRNTplBlogLikedInApp   = "blog_liked_inapp"
 	FRNTplBlogLikedSSE     = "blog_liked_sse"
 
+	FRNTplDiscussionLikeInApp    = "discussion_like_inapp"
+	FRNTplDiscussionLikeSSE      = "discussion_like_sse"
+	FRNTplDiscussionCommentInApp = "discussion_comment_inapp"
+	FRNTplDiscussionCommentSSE   = "discussion_comment_sse"
+	FRNTplDiscussionReplyInApp   = "discussion_reply_inapp"
+	FRNTplDiscussionReplySSE     = "discussion_reply_sse"
+
 	// Collaboration
 	FRNTplCoAuthorInviteInApp  = "coauthor_invite_inapp"
 	FRNTplCoAuthorInviteSSE    = "coauthor_invite_sse"
