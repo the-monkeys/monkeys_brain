@@ -65,6 +65,8 @@ func (s *DiscussionService) ListDiscussions(ctx context.Context, req *pb.ListDis
 		FollowingOnly:   req.GetFollowingOnly(),
 		ProfileUsername: req.GetProfileUsername(),
 		ProfileReplies:  req.GetProfileReplies(),
+		SearchQuery:     req.GetSearchQuery(),
+		SearchReplies:   req.GetSearchReplies(),
 	})
 	if err != nil {
 		return nil, err
@@ -74,7 +76,8 @@ func (s *DiscussionService) ListDiscussions(ctx context.Context, req *pb.ListDis
 		out = append(out, discussionProto(post))
 	}
 	return &pb.ListDiscussionsResp{Discussions: out, FollowingOnly: req.GetFollowingOnly(),
-		ProfileUsername: req.GetProfileUsername(), ProfileReplies: req.GetProfileReplies()}, nil
+		ProfileUsername: req.GetProfileUsername(), ProfileReplies: req.GetProfileReplies(),
+		SearchApplied: req.GetSearchQuery() != "", SearchReplies: req.GetSearchReplies()}, nil
 }
 
 func (s *DiscussionService) GetDiscussion(ctx context.Context, req *pb.DiscussionActionReq) (*pb.DiscussionResp, error) {

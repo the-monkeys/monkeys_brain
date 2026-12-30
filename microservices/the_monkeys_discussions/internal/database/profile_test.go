@@ -12,6 +12,7 @@ import (
 
 func TestProfileFeedRejectsMixedScopes(t *testing.T) {
 	for _, in := range []discussions.ListInput{
+		{SearchQuery: " "}, {SearchReplies: true}, {SearchQuery: "x"}, {SearchQuery: "hello", ProfileUsername: "alice"}, {SearchQuery: "hello", GroupSlug: "closed"}, {SearchQuery: "hello", FollowingOnly: true},
 		{ProfileReplies: true}, {ProfileUsername: "sam", GroupSlug: "closed"}, {ProfileUsername: "sam", FollowingOnly: true},
 	} {
 		if _, err := (&discussionDB{}).ListDiscussions(context.Background(), in); status.Code(err) != codes.InvalidArgument {
@@ -27,9 +28,9 @@ func TestProfileReplyScopeAndCursor(t *testing.T) {
 	}
 	defer conn.Close()
 	now := time.Now()
-	rows := sqlmock.NewRows([]string{"thread", "body", "created", "author", "gone", "group", "reply", "text", "time"}).
-		AddRow("thread", "question", now, "other", false, "", "r2", "newer", now).
-		AddRow("thread", "question", now, "other", false, "", "r1", "older", now)
+	rows := sqlmock.NewRows([]string{"thread", "body", "created", "author", "gone", "group", "reply", "text", "time", "responder"}).
+		AddRow("thread", "question", now, "other", false, "", "r2", "newer", now, "sam").
+		AddRow("thread", "question", now, "other", false, "", "r1", "older", now, "sam")
 	scope := `author.username = \$1 AND r.status = 'visible' AND p.status = 'visible' AND p.audience = 'public'.*g.visibility = 'public' AND g.status = 'published'`
 	mock.ExpectQuery(scope+".*"+scope+`.*r.public_id = \$2.*ORDER BY r.created_at DESC,r.id DESC LIMIT 20`).WithArgs("sam", "before").WillReturnRows(rows)
 	got, err := (&discussionDB{db: conn}).ListDiscussions(context.Background(), discussions.ListInput{ProfileUsername: "sam", ProfileReplies: true, BeforePublicID: "before", AccountID: "viewer"})

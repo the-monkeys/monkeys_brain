@@ -185,11 +185,19 @@ func insertDiscussionPost(ctx context.Context, tx *sql.Tx, authorID int64, group
 
 func (db *discussionDB) ListDiscussions(ctx context.Context, in discussions.ListInput) ([]*discussions.Post, error) {
 	slug := strings.TrimSpace(in.GroupSlug)
+	if in.SearchQuery != "" || in.SearchReplies {
+		q := strings.TrimSpace(in.SearchQuery)
+		if len([]rune(q)) < 2 || len(q) > 256 || slug != "" || in.FollowingOnly || in.ProfileUsername != "" || in.ProfileReplies {
+			return nil, status.Error(codes.InvalidArgument, "Invalid public search.")
+		}
+		in.SearchQuery = q
+		return db.listPublicParticipation(ctx, in)
+	}
 	if in.ProfileUsername != "" || in.ProfileReplies {
 		if strings.TrimSpace(in.ProfileUsername) == "" || slug != "" || in.FollowingOnly {
 			return nil, status.Error(codes.InvalidArgument, "Invalid profile feed.")
 		}
-		return db.listProfile(ctx, in)
+		return db.listPublicParticipation(ctx, in)
 	}
 	if in.FollowingOnly {
 		if strings.TrimSpace(in.AccountID) == "" {

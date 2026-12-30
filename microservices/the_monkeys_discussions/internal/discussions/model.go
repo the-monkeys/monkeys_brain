@@ -22,6 +22,8 @@ type ListInput struct {
 	FollowingOnly   bool
 	ProfileUsername string
 	ProfileReplies  bool
+	SearchQuery     string
+	SearchReplies   bool
 }
 
 // ReplyInput adds a reply. ParentPublicID empty means a top-level reply.

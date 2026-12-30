@@ -1,8 +1,10 @@
 package discussions
 
 import (
+	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_discussion/pb"
@@ -28,6 +30,36 @@ func (c *Client) ListProfile(ctx *gin.Context) {
 		ctx.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "Profile discussions are temporarily unavailable."})
 		return
 	}
+	writeParticipation(ctx, res, replies)
+}
+
+// Search is always public in scope, including when the viewer is a group member.
+// Authentication only personalizes the normal vote and interaction state.
+func (c *Client) Search(ctx *gin.Context) {
+	ctx.Header("Cache-Control", "private, no-store")
+	q, tab := strings.TrimSpace(ctx.Query("q")), ctx.DefaultQuery("tab", "discussions")
+	cursor := ctx.Query("before_id")
+	if len(q) > 256 || len([]rune(q)) < 2 || strings.ContainsRune(q, 0) || len(cursor) > 64 || (tab != "discussions" && tab != "replies") {
+		ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Invalid discussion search."})
+		return
+	}
+	replies := tab == "replies"
+	rpc, cancel := context.WithTimeout(ctx.Request.Context(), 2*time.Second)
+	defer cancel()
+	res, err := c.svc.ListDiscussions(rpc, &pb.ListDiscussionsReq{
+		SearchQuery: q, SearchReplies: replies, AccountId: accountID(ctx), BeforePublicId: cursor,
+	})
+	if c.fail(ctx, err, "search discussions") {
+		return
+	}
+	if !res.GetSearchApplied() || res.GetSearchReplies() != replies {
+		ctx.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "Discussion search is temporarily unavailable."})
+		return
+	}
+	writeParticipation(ctx, res, replies)
+}
+
+func writeParticipation(ctx *gin.Context, res *pb.ListDiscussionsResp, replies bool) {
 	items := res.GetDiscussions()
 	var next string
 	if len(items) == 20 {

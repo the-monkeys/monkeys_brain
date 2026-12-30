@@ -80,6 +80,8 @@ message ListDiscussionsReq {
     bool following_only = 4;
     string profile_username = 5;
     bool profile_replies = 6;
+    string search_query = 7;
+    bool search_replies = 8;
 }
 
 message ListDiscussionsResp {
@@ -88,6 +90,8 @@ message ListDiscussionsResp {
     bool following_only = 2;
     string profile_username = 3;
     bool profile_replies = 4;
+    bool search_applied = 5;
+    bool search_replies = 6;
 }
 
 message DiscussionActionReq {

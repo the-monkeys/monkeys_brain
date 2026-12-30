@@ -117,7 +117,7 @@ func routeTarget(path string) *pb.Target {
 		}
 		return &pb.Target{Kind: kind, Id: parts[3]}
 	case "discussions":
-		if parts[3] != "following" && parts[3] != "public-catalog" && !(parts[3] == "profile" && len(parts) == 5) {
+		if parts[3] != "following" && parts[3] != "public-catalog" && parts[3] != "search" && !(parts[3] == "profile" && len(parts) == 5) {
 			return &pb.Target{Kind: "discussion", Id: parts[3]}
 		}
 	}
