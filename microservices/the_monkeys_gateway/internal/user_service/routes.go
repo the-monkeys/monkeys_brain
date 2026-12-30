@@ -154,42 +154,18 @@ func RegisterUserRouter(router *gin.Engine, cfg *config.Config, authClient *auth
 }
 
 func (asc *UserServiceClient) GetUserProfile(ctx *gin.Context) {
-	username := ctx.Param("id")
-	var isPrivate bool
-	if username == ctx.GetString("userName") {
-		isPrivate = true
-	}
-
-	res, err := asc.Client.GetUserProfile(context.Background(), &pb.UserProfileReq{
-		Username: username,
-		// Email:     email,
-		IsPrivate: isPrivate,
-	})
-
-	if err != nil {
-		if status, ok := status.FromError(err); ok {
-			switch status.Code() {
-			case codes.NotFound:
-				ctx.AbortWithStatusJSON(http.StatusNotFound, gin.H{"message": "the user does not exist"})
-				return
-			default:
-				ctx.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"message": "something went wrong"})
-				return
-			}
-		}
-	}
-
-	ctx.JSON(http.StatusOK, &res)
+	owner := ctx.GetString("userName")
+	asc.serveProfile(ctx, http.StatusOK, owner != "" && owner == ctx.Param("id"))
 }
 
 func (asc *UserServiceClient) GetUserPublicProfile(ctx *gin.Context) {
-	username := ctx.Param("id")
-	var isPrivate bool
+	asc.serveProfile(ctx, http.StatusAccepted, false)
+}
 
-	res, err := asc.Client.GetUserProfile(context.Background(), &pb.UserProfileReq{
-		Username:  username,
-		IsPrivate: isPrivate,
-	})
+func (asc *UserServiceClient) serveProfile(ctx *gin.Context, success int, private bool) {
+	username := ctx.Param("id")
+	req := ctx.Request.Context()
+	res, err := asc.Client.GetUserProfile(req, &pb.UserProfileReq{Username: username, IsPrivate: private})
 
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
@@ -201,7 +177,34 @@ func (asc *UserServiceClient) GetUserPublicProfile(ctx *gin.Context) {
 		}
 	}
 
-	ctx.JSON(http.StatusAccepted, &res)
+	// The private RPC shares this message type. Never forward it wholesale to
+	// anonymous clients, page caches or search engines.
+	if res == nil || res.Username != username {
+		ctx.AbortWithStatusJSON(http.StatusBadGateway, ReturnMessage{Message: "profile unavailable"})
+		return
+	}
+	if private {
+		ctx.JSON(success, res)
+		return
+	}
+	public := struct {
+		*pb.UserProfileRes
+		Followers *int64 `json:"followers,omitempty"`
+		Following *int64 `json:"following,omitempty"`
+	}{UserProfileRes: &pb.UserProfileRes{
+		Username: res.Username, FirstName: res.FirstName, LastName: res.LastName,
+		Bio: res.Bio, AvatarUrl: res.AvatarUrl, Address: res.Address, CreatedAt: res.CreatedAt,
+		Twitter: res.Twitter, Instagram: res.Instagram, Github: res.Github, Linkedin: res.Linkedin,
+		Topics: res.Topics, IsVerified: res.IsVerified,
+	}}
+	// Avoid count queries for lightweight author references and legacy clients.
+	if ctx.Query("include") == "counts" {
+		counts, err := asc.Client.GetFollowersFollowingCounts(req, &pb.UserDetailReq{Username: res.Username})
+		if err == nil && counts != nil {
+			public.Followers, public.Following = &counts.Followers, &counts.Following
+		}
+	}
+	ctx.JSON(success, public)
 }
 
 func (asc *UserServiceClient) GetUserActivities(ctx *gin.Context) {

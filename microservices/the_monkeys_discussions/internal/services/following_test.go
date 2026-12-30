@@ -30,3 +30,13 @@ func TestListPassesAndAcknowledgesFollowingFilter(t *testing.T) {
 		}
 	}
 }
+
+func TestProfileFeedScopeIsAcknowledged(t *testing.T) {
+	for _, replies := range []bool{false, true} {
+		db := &followingDB{}
+		resp, err := NewDiscussionService(db).ListDiscussions(context.Background(), &pb.ListDiscussionsReq{ProfileUsername: "sam", ProfileReplies: replies, AccountId: "viewer", BeforePublicId: "cursor"})
+		if err != nil || db.input.ProfileUsername != "sam" || db.input.ProfileReplies != replies || db.input.AccountID != "viewer" || db.input.BeforePublicID != "cursor" || resp.GetProfileUsername() != "sam" || resp.GetProfileReplies() != replies {
+			t.Fatalf("profile scope lost: %+v %v", db.input, err)
+		}
+	}
+}

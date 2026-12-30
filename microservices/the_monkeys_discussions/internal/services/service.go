@@ -59,10 +59,12 @@ func (s *DiscussionService) create(ctx context.Context, req *pb.CreateDiscussion
 
 func (s *DiscussionService) ListDiscussions(ctx context.Context, req *pb.ListDiscussionsReq) (*pb.ListDiscussionsResp, error) {
 	posts, err := s.db.ListDiscussions(ctx, discussions.ListInput{
-		AccountID:      req.GetAccountId(),
-		GroupSlug:      req.GetGroupSlug(),
-		BeforePublicID: req.GetBeforePublicId(),
-		FollowingOnly:  req.GetFollowingOnly(),
+		AccountID:       req.GetAccountId(),
+		GroupSlug:       req.GetGroupSlug(),
+		BeforePublicID:  req.GetBeforePublicId(),
+		FollowingOnly:   req.GetFollowingOnly(),
+		ProfileUsername: req.GetProfileUsername(),
+		ProfileReplies:  req.GetProfileReplies(),
 	})
 	if err != nil {
 		return nil, err
@@ -71,7 +73,8 @@ func (s *DiscussionService) ListDiscussions(ctx context.Context, req *pb.ListDis
 	for _, post := range posts {
 		out = append(out, discussionProto(post))
 	}
-	return &pb.ListDiscussionsResp{Discussions: out, FollowingOnly: req.GetFollowingOnly()}, nil
+	return &pb.ListDiscussionsResp{Discussions: out, FollowingOnly: req.GetFollowingOnly(),
+		ProfileUsername: req.GetProfileUsername(), ProfileReplies: req.GetProfileReplies()}, nil
 }
 
 func (s *DiscussionService) GetDiscussion(ctx context.Context, req *pb.DiscussionActionReq) (*pb.DiscussionResp, error) {

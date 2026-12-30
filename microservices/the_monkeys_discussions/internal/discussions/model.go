@@ -16,10 +16,12 @@ type CreateInput struct {
 // ListInput pages a feed. An empty GroupSlug is the public site feed.
 // BeforePublicID is the last public id the client already has.
 type ListInput struct {
-	AccountID      string
-	GroupSlug      string
-	BeforePublicID string
-	FollowingOnly  bool
+	AccountID       string
+	GroupSlug       string
+	BeforePublicID  string
+	FollowingOnly   bool
+	ProfileUsername string
+	ProfileReplies  bool
 }
 
 // ReplyInput adds a reply. ParentPublicID empty means a top-level reply.

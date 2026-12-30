@@ -616,9 +616,11 @@ type ListDiscussionsReq struct {
 	GroupSlug      string                 `protobuf:"bytes,2,opt,name=group_slug,json=groupSlug,proto3" json:"group_slug,omitempty"`
 	BeforePublicId string                 `protobuf:"bytes,3,opt,name=before_public_id,json=beforePublicId,proto3" json:"before_public_id,omitempty"`
 	// Optional authenticated filter. False preserves the existing public feed.
-	FollowingOnly bool `protobuf:"varint,4,opt,name=following_only,json=followingOnly,proto3" json:"following_only,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	FollowingOnly   bool   `protobuf:"varint,4,opt,name=following_only,json=followingOnly,proto3" json:"following_only,omitempty"`
+	ProfileUsername string `protobuf:"bytes,5,opt,name=profile_username,json=profileUsername,proto3" json:"profile_username,omitempty"`
+	ProfileReplies  bool   `protobuf:"varint,6,opt,name=profile_replies,json=profileReplies,proto3" json:"profile_replies,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ListDiscussionsReq) Reset() {
@@ -679,13 +681,29 @@ func (x *ListDiscussionsReq) GetFollowingOnly() bool {
 	return false
 }
 
+func (x *ListDiscussionsReq) GetProfileUsername() string {
+	if x != nil {
+		return x.ProfileUsername
+	}
+	return ""
+}
+
+func (x *ListDiscussionsReq) GetProfileReplies() bool {
+	if x != nil {
+		return x.ProfileReplies
+	}
+	return false
+}
+
 type ListDiscussionsResp struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Discussions []*Discussion          `protobuf:"bytes,1,rep,name=discussions,proto3" json:"discussions,omitempty"`
 	// Confirms the service applied the filter during a rolling upgrade.
-	FollowingOnly bool `protobuf:"varint,2,opt,name=following_only,json=followingOnly,proto3" json:"following_only,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	FollowingOnly   bool   `protobuf:"varint,2,opt,name=following_only,json=followingOnly,proto3" json:"following_only,omitempty"`
+	ProfileUsername string `protobuf:"bytes,3,opt,name=profile_username,json=profileUsername,proto3" json:"profile_username,omitempty"`
+	ProfileReplies  bool   `protobuf:"varint,4,opt,name=profile_replies,json=profileReplies,proto3" json:"profile_replies,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ListDiscussionsResp) Reset() {
@@ -728,6 +746,20 @@ func (x *ListDiscussionsResp) GetDiscussions() []*Discussion {
 func (x *ListDiscussionsResp) GetFollowingOnly() bool {
 	if x != nil {
 		return x.FollowingOnly
+	}
+	return false
+}
+
+func (x *ListDiscussionsResp) GetProfileUsername() string {
+	if x != nil {
+		return x.ProfileUsername
+	}
+	return ""
+}
+
+func (x *ListDiscussionsResp) GetProfileReplies() bool {
+	if x != nil {
+		return x.ProfileReplies
 	}
 	return false
 }
@@ -1167,17 +1199,21 @@ const file_apis_serviceconn_gateway_discussion_pb_gw_discussion_proto_rawDesc = 
 	"\x0eDiscussionResp\x12:\n" +
 	"\n" +
 	"discussion\x18\x01 \x01(\v2\x1a.discussion_svc.DiscussionR\n" +
-	"discussion\"\xa3\x01\n" +
+	"discussion\"\xf7\x01\n" +
 	"\x12ListDiscussionsReq\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1d\n" +
 	"\n" +
 	"group_slug\x18\x02 \x01(\tR\tgroupSlug\x12(\n" +
 	"\x10before_public_id\x18\x03 \x01(\tR\x0ebeforePublicId\x12%\n" +
-	"\x0efollowing_only\x18\x04 \x01(\bR\rfollowingOnly\"z\n" +
+	"\x0efollowing_only\x18\x04 \x01(\bR\rfollowingOnly\x12)\n" +
+	"\x10profile_username\x18\x05 \x01(\tR\x0fprofileUsername\x12'\n" +
+	"\x0fprofile_replies\x18\x06 \x01(\bR\x0eprofileReplies\"\xce\x01\n" +
 	"\x13ListDiscussionsResp\x12<\n" +
 	"\vdiscussions\x18\x01 \x03(\v2\x1a.discussion_svc.DiscussionR\vdiscussions\x12%\n" +
-	"\x0efollowing_only\x18\x02 \x01(\bR\rfollowingOnly\"Q\n" +
+	"\x0efollowing_only\x18\x02 \x01(\bR\rfollowingOnly\x12)\n" +
+	"\x10profile_username\x18\x03 \x01(\tR\x0fprofileUsername\x12'\n" +
+	"\x0fprofile_replies\x18\x04 \x01(\bR\x0eprofileReplies\"Q\n" +
 	"\x13DiscussionActionReq\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1b\n" +
