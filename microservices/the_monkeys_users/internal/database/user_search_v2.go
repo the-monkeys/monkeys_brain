@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/the-monkeys/the_monkeys/common/searchtext"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_users/internal/models"
 )
 
@@ -77,7 +78,7 @@ func (uh *uDBHandler) FindUsersV2(ctx context.Context, searchTerm string, limit,
 		       (
 		           CASE
 		               WHEN lower(ua.username) = lower($1)              THEN 100
-		               WHEN lower(ua.username) LIKE lower($1) || '%'    THEN 50
+		               WHEN lower(ua.username) LIKE lower($4) ESCAPE '!'    THEN 50
 		               ELSE 0
 		           END
 		           + COALESCE(word_similarity($1, ua.search_doc), 0) * 30
@@ -86,14 +87,15 @@ func (uh *uDBHandler) FindUsersV2(ctx context.Context, searchTerm string, limit,
 		JOIN   user_status  us ON us.id = ua.user_status
 		WHERE  us.status = 'Active'
 		  AND  ( $1 <% ua.search_doc
-		         OR ua.username ILIKE $1 || '%' )
+		         OR ua.username ILIKE $4 ESCAPE '!' )
 		ORDER  BY rank DESC, ua.username ASC
 		LIMIT  $2 OFFSET $3;
 	`
 
-	rows, err := uh.db.QueryContext(ctx, query, term, limit, offset)
+	prefix := searchtext.Literal(term) + "%"
+	rows, err := uh.db.QueryContext(ctx, query, term, limit, offset, prefix)
 	if err != nil {
-		uh.log.Errorf("v2 user search failed: term=%q err=%v", term, err)
+		uh.log.Errorf("v2 user search failed: err=%v", err)
 		return nil, err
 	}
 	defer func() {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_event/pb"
 	"github.com/the-monkeys/the_monkeys/common/geo"
+	"github.com/the-monkeys/the_monkeys/common/searchtext"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -789,7 +790,8 @@ func commonFilters(f *filter, req *pb.ListEventsReq) {
 		f.add("e.event_type = $%d", req.EventType)
 	}
 	if req.Query != "" {
-		f.add("e.title ILIKE '%%' || $%d || '%%'", req.Query)
+		q := searchtext.Literal(req.Query)
+		f.add("e.title ILIKE '%%' || $%d || '%%' ESCAPE '!'", q)
 	}
 	radiusKm, applyRadius := geo.ClampSearchRadius(req.Radius)
 	locationText := strings.TrimSpace(req.Location)
@@ -978,7 +980,7 @@ func (db *eventDB) ListEvents(ctx context.Context, req *pb.ListEventsReq) ([]*pb
 	}
 
 	f := &filter{}
-	if req.Status != "" && req.Status != StatusDraft {
+	if req.Status == StatusPublished || req.Status == StatusLive || req.Status == StatusCompleted {
 		f.add("e.status = $%d", req.Status)
 	} else if req.DateFilter == DateFilterPast {
 		f.add("e.status = ANY($%d)", publicStatuses)
@@ -986,6 +988,8 @@ func (db *eventDB) ListEvents(ctx context.Context, req *pb.ListEventsReq) ([]*pb
 		f.add("e.status = ANY($%d)", liveStatuses)
 	}
 	f.addRaw("e.visibility = 'public'")
+	// A public event may still belong to a private or unpublished group.
+	f.addRaw("(e.group_id IS NULL OR EXISTS (SELECT 1 FROM groups g WHERE g.id = e.group_id AND g.visibility = 'public' AND g.status = 'published'))")
 	commonFilters(f, req)
 	return db.list(ctx, req, f, "", collapseDiscoverySeries(req))
 }

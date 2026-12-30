@@ -8,6 +8,16 @@ import (
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_group/pb"
 )
 
+func TestGroupDiscoveryCannotRequestDraftsOrExpandWildcards(t *testing.T) {
+	args, where := groupListFilter(&pb.ListGroupsReq{Status: "draft", Query: "  Art_100%  "})
+	if !strings.Contains(where, "g.visibility = 'public'") || !strings.Contains(where, "g.status = 'published'") {
+		t.Fatal("search escaped the public catalog")
+	}
+	if len(args) != 1 || args[0] != "%Art!_100!%%" || !strings.Contains(where, "g.name ILIKE $1 ESCAPE '!'") {
+		t.Fatalf("unexpected literal search %v, %s", args, where)
+	}
+}
+
 func TestGeoBoxRadius(t *testing.T) {
 	minLat, maxLat, minLng, maxLng := geoBox(12.97, 77.59, 25)
 	dlat := 25.0 / 111.0

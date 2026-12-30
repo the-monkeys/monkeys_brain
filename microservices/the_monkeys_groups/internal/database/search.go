@@ -9,6 +9,7 @@ import (
 
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_group/pb"
 	"github.com/the-monkeys/the_monkeys/common/geo"
+	"github.com/the-monkeys/the_monkeys/common/searchtext"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -78,14 +79,8 @@ func clampLimit(limit int32) int32 {
 
 func groupListFilter(req *pb.ListGroupsReq) (args []any, where string) {
 	args = []any{}
-	conds := []string{"g.visibility = 'public'"}
-
-	if s := strings.TrimSpace(req.Status); s != "" {
-		args = append(args, s)
-		conds = append(conds, "g.status = $"+strconv.Itoa(len(args)))
-	} else {
-		conds = append(conds, "g.status = 'published'")
-	}
+	// Discovery never accepts a client override of publication state.
+	conds := []string{"g.visibility = 'public'", "g.status = 'published'"}
 	if c := strings.TrimSpace(req.Country); c != "" {
 		args = append(args, c)
 		conds = append(conds, "g.country ILIKE $"+strconv.Itoa(len(args)))
@@ -102,8 +97,8 @@ func groupListFilter(req *pb.ListGroupsReq) (args []any, where string) {
 		conds = append(conds, "g.city ILIKE $"+strconv.Itoa(len(args)))
 	}
 	if q := strings.TrimSpace(req.Query); q != "" {
-		args = append(args, "%"+q+"%")
-		conds = append(conds, "g.name ILIKE $"+strconv.Itoa(len(args)))
+		args = append(args, "%"+searchtext.Literal(q)+"%")
+		conds = append(conds, "g.name ILIKE $"+strconv.Itoa(len(args))+" ESCAPE '!'")
 	}
 	if topics := cleanTopics(req.Topics); len(topics) > 0 {
 		args = append(args, topics)
@@ -171,7 +166,7 @@ func (db *groupDB) ListGroups(ctx context.Context, req *pb.ListGroupsReq) ([]*pb
 	}
 
 	limit := clampLimit(req.Limit)
-	orderBy := "g.member_count DESC, g.created_at DESC"
+	orderBy := "g.member_count DESC, g.created_at DESC, g.id DESC"
 	if req.UserLat != 0 && req.UserLng != 0 {
 		var extra []any
 		orderBy, extra = groupNearestOrderBy(req.UserLat, req.UserLng, len(args))

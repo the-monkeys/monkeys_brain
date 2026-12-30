@@ -1180,7 +1180,7 @@ const (
 func (asc *UserServiceClient) SearchUserV2(ctx *gin.Context) {
 	start := time.Now()
 
-	rawQuery := strings.TrimSpace(ctx.Query("search_term"))
+	rawQuery := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(ctx.Query("search_term")), "@"))
 	if rawQuery == "" {
 		// Empty query is a client error — every match would be returned
 		// otherwise, which is both expensive and a privacy hazard.
@@ -1202,14 +1202,14 @@ func (asc *UserServiceClient) SearchUserV2(ctx *gin.Context) {
 	}
 
 	offsetInt, err := strconv.Atoi(ctx.DefaultQuery("offset", "0"))
-	if err != nil || offsetInt < 0 {
+	if err != nil || offsetInt < 0 || offsetInt > 2147483647 {
 		ctx.JSON(http.StatusBadRequest, gin.H{"message": "Invalid offset parameter"})
 		return
 	}
 
 	// Normalise the cache key on a lowercased query so "Alice" and "alice"
 	// share a cache entry. The DB-side ranking is already case-insensitive.
-	cacheKey := searchcache.CacheKeyInts("user:"+strings.ToLower(rawQuery), limitInt, offsetInt)
+	cacheKey := searchcache.CacheKeyInts("user-public-v2:"+strings.ToLower(rawQuery), limitInt, offsetInt)
 
 	cacheHit := false
 	if cached, cErr := asc.cache.Get(ctx.Request.Context(), cacheKey); cErr == nil && cached != "" {
@@ -1257,7 +1257,7 @@ func (asc *UserServiceClient) SearchUserV2(ctx *gin.Context) {
 
 	// Pre-allocate the slice to the cap to avoid grow churn in the
 	// (common) full-page response case.
-	results := make([]*pb.User, 0, limitInt)
+	results := make([]publicSearchUser, 0, limitInt)
 	for {
 		resp, recvErr := stream.Recv()
 		if recvErr == io.EOF {
@@ -1273,7 +1273,11 @@ func (asc *UserServiceClient) SearchUserV2(ctx *gin.Context) {
 			ctx.JSON(http.StatusInternalServerError, gin.H{"message": "search failed"})
 			return
 		}
-		results = append(results, resp.Users...)
+		for _, user := range resp.GetUsers() {
+			if user.GetUsername() != "" {
+				results = append(results, searchUserFields(user))
+			}
+		}
 	}
 
 	payload := gin.H{
