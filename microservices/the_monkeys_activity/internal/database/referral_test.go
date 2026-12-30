@@ -13,6 +13,9 @@ import (
 
 func TestReferralIndices(t *testing.T) {
 	now := time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC)
+	if got := activityMonths(now, 1); got != "activity-events_2026-02*,activity-events_2026-03*" {
+		t.Fatal(got)
+	}
 	if got := referralIndices(now, 30); got != "activity-events_2026-01*,activity-events_2026-02*,activity-events_2026-03*,-activity-events_*-*-*" {
 		t.Fatal(got)
 	}

@@ -46,9 +46,8 @@ func (db *ActivityDB) SaveReferral(ctx context.Context, req *pb.TrackActivityReq
 	return nil
 }
 
-// Referrals use the server's current UTC month for both timestamp and index.
-// Match missing months as empty and exclude the old daily indices.
-func referralIndices(now time.Time, days int) string {
+// Match the monthly writer and legacy daily indices in the requested UTC months.
+func activityMonths(now time.Time, days int) string {
 	start := now.UTC().AddDate(0, 0, -days)
 	month := time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, time.UTC)
 	var indices []string
@@ -56,7 +55,11 @@ func referralIndices(now time.Time, days int) string {
 		indices = append(indices, ActivityEventIndex+"_"+month.Format("2006-01")+"*")
 		month = month.AddDate(0, 1, 0)
 	}
-	return strings.Join(indices, ",") + ",-" + ActivityEventIndex + "_*-*-*"
+	return strings.Join(indices, ",")
+}
+
+func referralIndices(now time.Time, days int) string {
+	return activityMonths(now, days) + ",-" + ActivityEventIndex + "_*-*-*"
 }
 
 func (db *ActivityDB) ReferralReport(ctx context.Context, window, section, item string) (map[string]any, error) {

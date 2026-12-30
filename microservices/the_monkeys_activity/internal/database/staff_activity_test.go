@@ -2,23 +2,32 @@ package database
 
 import (
 	"context"
-	"github.com/elastic/go-elasticsearch/v8"
-	"github.com/the-monkeys/the_monkeys/common/analytics"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/elastic/go-elasticsearch/v8"
+	"github.com/the-monkeys/the_monkeys/common/analytics"
 )
 
 func TestStaffActivity(t *testing.T) {
 	calls := 0
 	result := ""
+	history := `{"timed_out":false,"_shards":{"failed":0},"aggregations":{"historical":{"doc_count":231}}}`
 	client, err := elasticsearch.NewClient(elasticsearch.Config{Addresses: []string{"http://offline.invalid"}, DisableRetry: true, Transport: homepageActivityTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
+		raw, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(raw), `"historical"`) {
+			if !strings.HasPrefix(r.URL.Path, "/activity-events_") || strings.Contains(r.URL.Path, "_*") || strings.Contains(string(raw), "resource_id") {
+				t.Errorf("expected month-limited overview: %s %s", r.URL.Path, raw)
+			}
+			return &http.Response{StatusCode: 200, Header: http.Header{"X-Elastic-Product": []string{"Elasticsearch"}}, Body: io.NopCloser(strings.NewReader(history))}, nil
+		}
 		if r.URL.Path != "/activity-events_*,-activity-events_*-*-*/_search" {
 			t.Errorf("unexpected staff query indices %q", r.URL.Path)
 		}
-		raw, _ := io.ReadAll(r.Body)
 		for _, v := range []string{`"size":0`, "r1-", "now-7d", "read_blog", "read_duration", "10000", "client_info.browser.keyword"} {
 			if !strings.Contains(string(raw), v) {
 				t.Errorf("missing %s", v)
@@ -41,14 +50,35 @@ func TestStaffActivity(t *testing.T) {
 	}
 	result = `{"timed_out":false,"_shards":{"failed":0},"hits":{"hits":[{"_source":{"account_id":"private"}}]},"aggregations":{"opens":{"doc_count":8,"readers":{"value":5},"signed":{"doc_count":3},"articles":{"buckets":[{"key":"abc","doc_count":4}]},"private":"private"},"durations":{"doc_count":6,"engaged":{"doc_count":4},"average":{"value":12200}}}}`
 	data, err := db.ReadReport(analytics.Article).StaffActivity(context.Background(), "7d", "")
-	if err != nil || data["opens"] != int64(8) || data["readers"] != int64(5) || data["engaged"] != int64(4) || len(data["articles"].([]any)) != 1 || data["private"] != nil || calls != 4 {
+	if err != nil || data["historical_opens"] != int64(231) || data["opens"] != int64(8) || data["readers"] != int64(5) || data["engaged"] != int64(4) || len(data["articles"].([]any)) != 1 || data["private"] != nil || calls != 5 {
 		t.Fatalf("summary %v %v calls=%d", data, err, calls)
+	}
+	short, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	data, err = db.ReadReport(analytics.Article).StaffActivity(short, "7d", "")
+	if err != nil || data["opens"] != int64(8) || data["historical_opens"] != nil || calls != 6 {
+		t.Fatalf("optional history used the remaining RPC deadline: %v %v calls=%d", data, err, calls)
+	}
+	for _, broken := range []string{`{"timed_out":true,"_shards":{"failed":0}}`, `{"timed_out":false,"_shards":{"failed":1},"aggregations":{"historical":{"doc_count":42}}}`, `{"timed_out":false,"_shards":{"failed":0},"aggregations":{"historical":{}}}`} {
+		history = broken
+		data, err = db.ReadReport(analytics.Article).StaffActivity(context.Background(), "7d", "")
+		if err != nil || data["historical_opens"] != nil || data["opens"] != int64(8) {
+			t.Errorf("history failure affected verified data or reported a false count: %v %v", data, err)
+		}
 	}
 }
 
 func TestStaffArticleBreakdown(t *testing.T) {
 	client, err := elasticsearch.NewClient(elasticsearch.Config{Addresses: []string{"http://offline.invalid"}, DisableRetry: true, Transport: homepageActivityTransport(func(r *http.Request) (*http.Response, error) {
 		raw, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(raw), `"historical"`) {
+			for _, clause := range []string{`"size":0`, `"gte":"now-7d"`, `"resource_id.keyword":"lxd9so"`, `"action.keyword":"read_blog"`, `"must_not":[{"prefix":{"session_id.keyword":"r1-"}},{"term":{"client_info.is_bot":true}}]`} {
+				if !strings.Contains(string(raw), clause) {
+					t.Errorf("missing historical boundary %s in %s", clause, raw)
+				}
+			}
+			return &http.Response{StatusCode: 200, Header: http.Header{"X-Elastic-Product": []string{"Elasticsearch"}}, Body: io.NopCloser(strings.NewReader(`{"timed_out":false,"_shards":{"failed":0},"aggregations":{"historical":{"doc_count":0}}}`))}, nil
+		}
 		for _, s := range []string{`"term":{"resource_id.keyword":"lxd9so"}`, `"size":0`, `"guest"`, `"network_scope.keyword":"public"`, "network_prefix.keyword", "city.keyword", "country.keyword", "client_info.os_version.keyword"} {
 			if !strings.Contains(string(raw), s) {
 				t.Errorf("missing %s", s)
@@ -73,7 +103,7 @@ func TestStaffArticleBreakdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if data["article_id"] != "lxd9so" || data["signed"] != int64(2) || data["signed_readers"] != int64(1) || data["guest_readers"] != int64(5) {
+	if data["article_id"] != "lxd9so" || data["historical_opens"] != int64(0) || data["signed"] != int64(2) || data["signed_readers"] != int64(1) || data["guest_readers"] != int64(5) {
 		t.Fatalf("audience: %v", data)
 	}
 	for key, label := range map[string]string{"prefixes": "2001:db8:1::/48", "cities": "London", "systems": "iOS 17"} {
