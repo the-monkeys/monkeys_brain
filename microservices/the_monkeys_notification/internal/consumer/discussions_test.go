@@ -162,7 +162,20 @@ func TestDiscussionClaimAfterDeliveryFailure(t *testing.T) {
 
 type failingRelease struct {
 	claims
-	live bool
+	live    bool
+	expires time.Time
+}
+
+// Model Redis expiry on access, in the same goroutine as the retry.
+func (c *failingRelease) SetNX(ctx context.Context, key string, value any, ttl time.Duration) *redis.BoolCmd {
+	if c.claims[key] == "pending" && !time.Now().Before(c.expires) {
+		delete(c.claims, key)
+	}
+	result := c.claims.SetNX(ctx, key, value, ttl)
+	if result.Val() {
+		c.expires = time.Now().Add(ttl)
+	}
+	return result
 }
 
 func (c *failingRelease) Del(ctx context.Context, keys ...string) *redis.IntCmd {
@@ -230,7 +243,6 @@ func TestFailedCleanupRecoversAfterLease(t *testing.T) {
 			send: func(_ context.Context, p frn.NotificationSendParams) error {
 				sends++
 				if sends == 1 {
-					time.AfterFunc(pendingTTL, func() { clear(c.claims) })
 					return context.DeadlineExceeded
 				}
 				return nil
