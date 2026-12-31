@@ -29,6 +29,10 @@ import (
 // truth.
 const KeyPrefix = "search:v2:"
 
+// Cache reads and writes are optional. Reserve most of even a 300 ms
+// suggestion request for search if Redis is slow or its pool is full.
+const cacheTimeout = 50 * time.Millisecond
+
 // ErrCacheMiss is returned when the requested key does not exist in Redis.
 // Callers should treat this as a normal control-flow signal, not an error.
 var ErrCacheMiss = errors.New("searchcache: miss")
@@ -54,14 +58,16 @@ func New(cfg *config.Config, log *zap.SugaredLogger) *Cache {
 	}
 
 	rdb := redis.NewClient(&redis.Options{
-		Addr:         addr,
-		Password:     cfg.Redis.Password,
-		DB:           cfg.Redis.DB,
-		PoolSize:     orDefault(cfg.Redis.PoolSize, 10),
-		MinIdleConns: orDefault(cfg.Redis.MaxIdle, 2),
-		DialTimeout:  2 * time.Second,
-		ReadTimeout:  200 * time.Millisecond,
-		WriteTimeout: 200 * time.Millisecond,
+		Addr:                  addr,
+		Password:              cfg.Redis.Password,
+		DB:                    cfg.Redis.DB,
+		PoolSize:              orDefault(cfg.Redis.PoolSize, 10),
+		MinIdleConns:          orDefault(cfg.Redis.MaxIdle, 2),
+		DialTimeout:           2 * time.Second,
+		ReadTimeout:           200 * time.Millisecond,
+		WriteTimeout:          200 * time.Millisecond,
+		ContextTimeoutEnabled: true,
+		MaxRetries:            -1, // Fall through to search on a miss instead of retrying Redis.
 	})
 
 	pingCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -86,6 +92,8 @@ func (c *Cache) Get(ctx context.Context, key string) (string, error) {
 		return "", ErrCacheMiss
 	}
 
+	ctx, cancel := context.WithTimeout(ctx, cacheTimeout)
+	defer cancel()
 	v, err := c.rdb.Get(ctx, KeyPrefix+key).Result()
 	switch {
 	case err == nil:
@@ -104,6 +112,8 @@ func (c *Cache) Set(ctx context.Context, key, value string, ttl time.Duration) {
 	if c == nil || c.rdb == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, cacheTimeout)
+	defer cancel()
 	if err := c.rdb.Set(ctx, KeyPrefix+key, value, ttl).Err(); err != nil {
 		c.log.Debugw("searchcache: set failed", "key", key, "err", err)
 	}

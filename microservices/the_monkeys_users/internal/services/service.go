@@ -1007,14 +1007,16 @@ func (us *UserSvc) SearchUser(stream pb.UserService_SearchUserServer) error {
 		us.log.Debugf("Received search request for username: %s or account_id: %s", req.GetUsername(), req.GetAccountId())
 
 		// Search v2 (Phase 1): index-backed, ranked, Active-only.
-		// The public Gateway still imposes 500ms. Leave room for a cold
-		// database connection within the staff lookup's 3s deadline.
+		// Allow a cold connection within the public and staff callers' 3s deadline.
 		searchCtx, cancel := context.WithTimeout(stream.Context(), 2500*time.Millisecond)
 		users, err := us.dbConn.FindUsersV2(searchCtx, req.GetSearchTerm(), int(req.GetLimit()), int(req.GetOffset()))
 		cancel()
 		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				return status.FromContextError(err).Err()
+			}
 			us.log.Errorf("Error searching user: %v", err)
-			return status.Errorf(codes.Internal, "Failed to search users: %v", err)
+			return status.Error(codes.Internal, "Failed to search users")
 		}
 
 		// Send matching users back to the client

@@ -42,6 +42,13 @@ sentence-transformers/all-MiniLM-L6-v2@1110a243fdf4706b3f48f1d95db1a4f5529b4d41+
 
 ## Reproduce from the backend checkout (PowerShell)
 
+The pinned filelock release requires Python 3.11 or newer. The service image
+uses Python 3.12. If the default interpreter is older, pass
+`-Python "C:/Python312/python.exe"` to setup when creating the isolated environment.
+If the existing venv uses Python 3.10, preserve it outside the setup path before
+creating a new one. Keep the sibling model and artifacts directories intact.
+Run setup online once to update the pinned packages before using offline mode.
+
     & ./tools/local-topic-embeddings/setup.ps1
     & ./tools/local-topic-embeddings/start.ps1
 

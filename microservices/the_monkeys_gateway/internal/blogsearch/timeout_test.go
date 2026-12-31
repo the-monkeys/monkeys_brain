@@ -3,10 +3,13 @@ package blogsearch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,9 +64,13 @@ func delayedSearchHandlers(t *testing.T, delay time.Duration, streamHeaders bool
 }
 
 func searchRequest(h *Handlers, parent context.Context, suggest bool) *httptest.ResponseRecorder {
+	return postRequest(h, parent, suggest, "/?q=handwritten")
+}
+
+func postRequest(h *Handlers, parent context.Context, suggest bool, path string) *httptest.ResponseRecorder {
 	response := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(response)
-	ctx.Request = httptest.NewRequest(http.MethodGet, "/?q=handwritten", nil).WithContext(parent)
+	ctx.Request = httptest.NewRequest(http.MethodGet, path, nil).WithContext(parent)
 	if suggest {
 		h.Suggest(ctx)
 	} else {
@@ -144,5 +151,156 @@ func TestTimedOutSearchNeverCachesPartialResults(t *testing.T) {
 	response := searchRequest(h, context.Background(), false)
 	if response.Code != http.StatusGatewayTimeout || len(cache.entries) > 0 || strings.Contains(response.Body.String(), "partial") {
 		t.Fatalf("timed-out search leaked partial data: status=%d body=%s cache=%d", response.Code, response.Body, len(cache.entries))
+	}
+}
+
+func TestSubmittedSearchSurvivesIndexPause(t *testing.T) {
+	h := delayedSearchHandlers(t, searchHTTPTimeout+300*time.Millisecond, false)
+	res := postRequest(h, context.Background(), false, "/?q=handwritten&wait=extended")
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "Handwritten notes") {
+		t.Fatalf("lost results during temporary pause: %d %s", res.Code, res.Body)
+	}
+}
+
+func TestSearchSharesColdMissWithIndependentDeadlines(t *testing.T) {
+	var calls atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	es := testClient(t, currentCaps, twoHits, func(queryProjection) {
+		if calls.Add(1) == 1 {
+			close(started)
+		}
+		<-release
+	})
+	h := &Handlers{es: es, cache: &searchcache.Cache{}, log: es.log}
+	first := make(chan int, 1)
+	go func() { first <- searchRequest(h, context.Background(), false).Code }()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("search never reached index")
+	}
+	defer func() {
+		close(release)
+		if code := <-first; code != http.StatusOK {
+			t.Errorf("first request returned %d", code)
+		}
+	}()
+	parent, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	other := make(chan int, 1)
+	go func() { other <- searchRequest(h, parent, false).Code }()
+	select {
+	case status := <-other:
+		if status != http.StatusGatewayTimeout {
+			t.Errorf("waiter returned %d", status)
+		}
+	case <-time.After(time.Second):
+		t.Error("waiter ignored deadline")
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("identical cache misses started %d searches", n)
+	}
+}
+
+func TestFailedShardsDoNotCacheIncompletePages(t *testing.T) {
+	cache := &memoryCache{entries: make(map[string]string)}
+	es := testClient(t, currentCaps, `{"_shards":{"failed":1},"hits":{"hits":[{"_id":"partial"}]}}`, nil)
+	h := &Handlers{es: es, cache: cache, log: es.log}
+	response := searchRequest(h, context.Background(), false)
+	if response.Code != http.StatusServiceUnavailable || len(cache.entries) != 0 || strings.Contains(response.Body.String(), "partial") {
+		t.Fatalf("partial response: %d %s", response.Code, response.Body)
+	}
+}
+
+func TestColdSearchLimitAndLastWaiterCancellation(t *testing.T) {
+	var searches inFlight[string]
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	running := make(chan struct{}, maxColdSearches)
+	stopped := make(chan struct{}, maxColdSearches)
+	done := make(chan error, maxColdSearches)
+	block := func(ctx context.Context) (string, error) {
+		running <- struct{}{}
+		<-ctx.Done()
+		stopped <- struct{}{}
+		return "", ctx.Err()
+	}
+	for i := range maxColdSearches {
+		go func() {
+			_, err := searches.do(parent, strconv.Itoa(i), block)
+			done <- err
+		}()
+	}
+	deadline := time.After(3 * time.Second)
+	for range maxColdSearches {
+		select {
+		case <-running:
+		case <-deadline:
+			t.Fatal("did not start cold searches")
+		}
+	}
+	quick := func(context.Context) (string, error) { return "ok", nil }
+	if _, err := searches.do(parent, "excess", quick); !errors.Is(err, errSearchUnavailable) {
+		t.Errorf("overflow error: %v", err)
+	}
+	cancel()
+	for range maxColdSearches {
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("abandoned request: %v", err)
+			}
+		case <-deadline:
+			t.Fatal("blocked caller")
+		}
+		select {
+		case <-stopped:
+		case <-deadline:
+			t.Fatal("abandoned search still running")
+		}
+	}
+	if v, err := searches.do(context.Background(), "0", quick); err != nil || v != "ok" {
+		t.Errorf("slot not recovered: %q %v", v, err)
+	}
+}
+
+// A cache miss must already have the handler deadline. A slow suggestion
+// cache write must also use the time left after Elasticsearch responds.
+type budgetCache struct {
+	read, write time.Time
+}
+
+func (c *budgetCache) Get(ctx context.Context, _ string) (string, error) {
+	c.read, _ = ctx.Deadline()
+	return "", searchcache.ErrCacheMiss
+}
+
+func (c *budgetCache) Set(ctx context.Context, _, _ string, _ time.Duration) {
+	c.write, _ = ctx.Deadline()
+}
+
+func TestCacheUsesSearchDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name, suffix string
+		suggest      bool
+		budget       time.Duration
+	}{
+		{"default", "", false, searchHTTPTimeout},
+		{"submitted", "&wait=extended", false, submittedSearchTimeout},
+		{"suggest", "", true, suggestHTTPTimeout},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := delayedSearchHandlers(t, 0, false)
+			cache := new(budgetCache)
+			h.cache = cache
+			res := postRequest(h, context.Background(), tc.suggest, "/?q=handwritten"+tc.suffix)
+			if res.Code != http.StatusOK || cache.read.IsZero() || time.Until(cache.read) > tc.budget {
+				t.Fatalf("status %d, cache read deadline %v, expected within %s", res.Code, cache.read, tc.budget)
+			}
+			if tc.suggest && !cache.write.Equal(cache.read) {
+				t.Fatalf("suggestion cache write deadline %v, expected %v", cache.write, cache.read)
+			}
+		})
 	}
 }
