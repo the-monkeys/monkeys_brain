@@ -264,3 +264,43 @@ func TestColdSearchLimitAndLastWaiterCancellation(t *testing.T) {
 		t.Errorf("slot not recovered: %q %v", v, err)
 	}
 }
+
+// A cache miss must already have the handler deadline. A slow suggestion
+// cache write must also use the time left after Elasticsearch responds.
+type budgetCache struct {
+	read, write time.Time
+}
+
+func (c *budgetCache) Get(ctx context.Context, _ string) (string, error) {
+	c.read, _ = ctx.Deadline()
+	return "", searchcache.ErrCacheMiss
+}
+
+func (c *budgetCache) Set(ctx context.Context, _, _ string, _ time.Duration) {
+	c.write, _ = ctx.Deadline()
+}
+
+func TestCacheUsesSearchDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name, suffix string
+		suggest      bool
+		budget       time.Duration
+	}{
+		{"default", "", false, searchHTTPTimeout},
+		{"submitted", "&wait=extended", false, submittedSearchTimeout},
+		{"suggest", "", true, suggestHTTPTimeout},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := delayedSearchHandlers(t, 0, false)
+			cache := new(budgetCache)
+			h.cache = cache
+			res := postRequest(h, context.Background(), tc.suggest, "/?q=handwritten"+tc.suffix)
+			if res.Code != http.StatusOK || cache.read.IsZero() || time.Until(cache.read) > tc.budget {
+				t.Fatalf("status %d, cache read deadline %v, expected within %s", res.Code, cache.read, tc.budget)
+			}
+			if tc.suggest && !cache.write.Equal(cache.read) {
+				t.Fatalf("suggestion cache write deadline %v, expected %v", cache.write, cache.read)
+			}
+		})
+	}
+}

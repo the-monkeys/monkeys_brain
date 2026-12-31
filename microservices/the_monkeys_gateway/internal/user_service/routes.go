@@ -1243,8 +1243,11 @@ func (asc *UserServiceClient) SearchUserV2(ctx *gin.Context) {
 	// share a cache entry. The DB-side ranking is already case-insensitive.
 	cacheKey := searchcache.CacheKeyInts("user-public-v2:"+strings.ToLower(rawQuery), limitInt, offsetInt)
 
+	rpcCtx, cancel := context.WithDeadline(ctx.Request.Context(), start.Add(searchV2Timeout))
+	defer cancel()
+
 	cacheHit := false
-	if cached, cErr := asc.cache.Get(ctx.Request.Context(), cacheKey); cErr == nil && cached != "" {
+	if cached, cErr := asc.cache.Get(rpcCtx, cacheKey); cErr == nil && cached != "" {
 		cacheHit = true
 		searchcache.LogSearchEvent(asc.log, searchcache.Event{
 			Type:        "user",
@@ -1258,9 +1261,6 @@ func (asc *UserServiceClient) SearchUserV2(ctx *gin.Context) {
 		ctx.Data(http.StatusOK, "application/json", []byte(cached))
 		return
 	}
-
-	rpcCtx, cancel := context.WithTimeout(ctx.Request.Context(), searchV2Timeout)
-	defer cancel()
 
 	// Reuse the existing bidi-stream RPC. The user service's DB layer
 	// now executes the v2 ranked query, so the wire shape is unchanged
@@ -1320,9 +1320,8 @@ func (asc *UserServiceClient) SearchUserV2(ctx *gin.Context) {
 	// Best-effort cache write. We marshal once for both the response
 	// body and the cache value to avoid double encoding cost.
 	if body, mErr := json.Marshal(payload); mErr == nil {
-		// Cache.Set is fire-and-forget by design (errors logged inside)
-		// so we never let a flaky Redis turn into a user-visible 5xx.
-		asc.cache.Set(ctx.Request.Context(), cacheKey, string(body), searchV2CacheTTL)
+		// A failed cache write never changes a successful search response.
+		asc.cache.Set(rpcCtx, cacheKey, string(body), searchV2CacheTTL)
 		searchcache.LogSearchEvent(asc.log, searchcache.Event{
 			Type:        "user",
 			Limit:       limitInt,

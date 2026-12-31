@@ -132,7 +132,14 @@ func (h *Handlers) Search(ctx *gin.Context) {
 		cacheKey += ":card"
 	}
 
-	if cached, cErr := h.cache.Get(ctx.Request.Context(), cacheKey); cErr == nil && cached != "" {
+	budget := searchHTTPTimeout
+	if ctx.Query("wait") == "extended" {
+		budget = submittedSearchTimeout
+	}
+	searchCtx, cancel := context.WithDeadline(ctx.Request.Context(), started.Add(budget))
+	defer cancel()
+
+	if cached, cErr := h.cache.Get(searchCtx, cacheKey); cErr == nil && cached != "" {
 		searchcache.LogSearchEvent(h.log, searchcache.Event{
 			Type:        "posts",
 			Limit:       limit,
@@ -145,15 +152,8 @@ func (h *Handlers) Search(ctx *gin.Context) {
 		return
 	}
 
-	budget := searchHTTPTimeout
-	if ctx.Query("wait") == "extended" {
-		budget = submittedSearchTimeout
-	}
-	esCtx, cancel := context.WithTimeout(ctx.Request.Context(), budget)
-	defer cancel()
-
 	// Use the complete validated cache identity, including page and snippet mode.
-	result, err := h.misses.do(esCtx, cacheKey, func(work context.Context) (searchPage, error) {
+	result, err := h.misses.do(searchCtx, cacheKey, func(work context.Context) (searchPage, error) {
 		res, err := h.es.search(work, opts, page)
 		if err != nil {
 			return searchPage{}, err
@@ -170,7 +170,7 @@ func (h *Handlers) Search(ctx *gin.Context) {
 	if err != nil {
 		status, msg := http.StatusInternalServerError, "search failed"
 		switch {
-		case esCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded):
+		case searchCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded):
 			status, msg = http.StatusGatewayTimeout, "search timed out"
 		case errors.Is(err, errSearchUnavailable):
 			status, msg = http.StatusServiceUnavailable, "search temporarily unavailable"
@@ -231,7 +231,10 @@ func (h *Handlers) Suggest(ctx *gin.Context) {
 
 	cacheKey := searchcache.CacheKey("blog:suggest:v2", strings.ToLower(q), strconv.Itoa(limit))
 
-	if cached, cErr := h.cache.Get(ctx.Request.Context(), cacheKey); cErr == nil && cached != "" {
+	searchCtx, cancel := context.WithDeadline(ctx.Request.Context(), started.Add(suggestHTTPTimeout))
+	defer cancel()
+
+	if cached, cErr := h.cache.Get(searchCtx, cacheKey); cErr == nil && cached != "" {
 		searchcache.LogSearchEvent(h.log, searchcache.Event{
 			Type:        "suggest",
 			Limit:       limit,
@@ -244,10 +247,7 @@ func (h *Handlers) Suggest(ctx *gin.Context) {
 		return
 	}
 
-	esCtx, cancel := context.WithTimeout(ctx.Request.Context(), suggestHTTPTimeout)
-	defer cancel()
-
-	res, sErr := h.es.Suggest(esCtx, SuggestOpts{Query: q, Limit: limit})
+	res, sErr := h.es.Suggest(searchCtx, SuggestOpts{Query: q, Limit: limit})
 	if sErr != nil {
 		h.log.Debugw("blogsearch v2: suggest failed (returning empty)", "err", sErr, "query_len", len(q))
 		ctx.JSON(http.StatusOK, gin.H{"hits": []Hit{}})
@@ -260,7 +260,7 @@ func (h *Handlers) Suggest(ctx *gin.Context) {
 		ctx.JSON(http.StatusOK, gin.H{"hits": []Hit{}})
 		return
 	}
-	h.cache.Set(ctx.Request.Context(), cacheKey, string(body), suggestCacheTTL)
+	h.cache.Set(searchCtx, cacheKey, string(body), suggestCacheTTL)
 
 	searchcache.LogSearchEvent(h.log, searchcache.Event{
 		Type:        "suggest",
