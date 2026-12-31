@@ -103,12 +103,12 @@ func TestLoadRepliesKeepsHiddenReplyWithoutItsText(t *testing.T) {
 	when := time.Date(2026, 10, 7, 9, 0, 0, 0, time.UTC)
 
 	mock.ExpectQuery(`SELECT r.public_id`).
-		WithArgs("post1").
+		WithArgs("post1", discussionReplyCap, "r2").
 		WillReturnRows(sqlmock.NewRows([]string{"public_id", "parent", "body", "status", "username", "gone", "created_at"}).
 			AddRow("r1", "", "rude words", "hidden", "ada", false, when).
 			AddRow("r2", "r1", "kind words", "visible", "bea", false, when))
 
-	got, err := loadReplies(context.Background(), sqlDB, "post1")
+	got, err := loadReplies(context.Background(), sqlDB, "post1", "r2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestGetMembersOnlyHidesFromStranger(t *testing.T) {
 		WithArgs("", "secret").
 		WillReturnRows(membersOnlyStrangerRows(when))
 
-	_, err = db.GetDiscussion(context.Background(), "", "secret")
+	_, err = db.GetDiscussion(context.Background(), "", "secret", "")
 	if status.Code(err) != codes.NotFound {
 		t.Fatalf("code = %v, err = %v", status.Code(err), err)
 	}

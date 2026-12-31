@@ -60,6 +60,23 @@ func serve(t *testing.T, path, body string, f *fakePolicy) *httptest.ResponseRec
 	r.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 	return w
 }
+func TestProfileFiltersRepliesByParent(t *testing.T) {
+	const path = "/api/v1/discussions/profile/sam"
+	const raw = `{"discussions":[{"public_id":"safe","replies":[{"body":"allowed"}]},{"public_id":"restricted","body":"secret thread","replies":[{"body":"secret reply"}]}],"next_cursor":"cursor"}`
+	if routeTarget(path) != nil {
+		t.Fatal("a profile collection must not resolve as a single thread")
+	}
+	w := serve(t, path, raw, &fakePolicy{})
+	body := w.Body.String()
+	if w.Code != 200 || strings.Contains(body, "secret") || !strings.Contains(body, "allowed") || !strings.Contains(body, `"next_cursor":"cursor"`) {
+		t.Fatal("incorrect filtering of profile replies", w.Code, body)
+	}
+	w = serve(t, path, raw, &fakePolicy{fail: true})
+	if w.Code != 503 || strings.Contains(w.Body.String(), "secret") {
+		t.Fatal("moderation unavailable must fail closed", w.Code)
+	}
+}
+
 func TestSearchHidesRestrictedImages(t *testing.T) {
 	body := `{"hits":[{"blog_id":"safe","first_image":"public.jpg"},{"blog_id":"restricted","first_image":"private.jpg"}]}`
 	w := serve(t, "/api/v2/blog/search/v2", body, &fakePolicy{})

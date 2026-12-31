@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/the-monkeys/the_monkeys/common/searchtext"
+	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/profileread"
 	"io"
 	"net/http"
 	"strconv"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_user/pb"
 	"github.com/the-monkeys/the_monkeys/config"
 	"github.com/the-monkeys/the_monkeys/constants"
@@ -33,12 +36,13 @@ import (
 )
 
 type UserServiceClient struct {
-	ActivityHealth health.HealthClient
-	Client         pb.UserServiceClient
-	ActivityCli    activity_pb.ActivityServiceClient
-	ACL            *blogacl.Checker
-	log            *zap.SugaredLogger
-	cache          *searchcache.Cache
+	profile, counts profileread.Guard
+	ActivityHealth  health.HealthClient
+	Client          pb.UserServiceClient
+	ActivityCli     activity_pb.ActivityServiceClient
+	ACL             *blogacl.Checker
+	log             *zap.SugaredLogger
+	cache           *searchcache.Cache
 }
 
 func NewUserServiceClient(cfg *config.Config, lg *zap.SugaredLogger) pb.UserServiceClient {
@@ -154,41 +158,24 @@ func RegisterUserRouter(router *gin.Engine, cfg *config.Config, authClient *auth
 }
 
 func (asc *UserServiceClient) GetUserProfile(ctx *gin.Context) {
-	username := ctx.Param("id")
-	var isPrivate bool
-	if username == ctx.GetString("userName") {
-		isPrivate = true
-	}
-
-	res, err := asc.Client.GetUserProfile(context.Background(), &pb.UserProfileReq{
-		Username: username,
-		// Email:     email,
-		IsPrivate: isPrivate,
-	})
-
-	if err != nil {
-		if status, ok := status.FromError(err); ok {
-			switch status.Code() {
-			case codes.NotFound:
-				ctx.AbortWithStatusJSON(http.StatusNotFound, gin.H{"message": "the user does not exist"})
-				return
-			default:
-				ctx.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"message": "something went wrong"})
-				return
-			}
-		}
-	}
-
-	ctx.JSON(http.StatusOK, &res)
+	owner := ctx.GetString("userName")
+	asc.serveProfile(ctx, http.StatusOK, owner != "" && owner == ctx.Param("id"))
 }
 
 func (asc *UserServiceClient) GetUserPublicProfile(ctx *gin.Context) {
-	username := ctx.Param("id")
-	var isPrivate bool
+	asc.serveProfile(ctx, http.StatusAccepted, false)
+}
 
-	res, err := asc.Client.GetUserProfile(context.Background(), &pb.UserProfileReq{
-		Username:  username,
-		IsPrivate: isPrivate,
+func (asc *UserServiceClient) serveProfile(ctx *gin.Context, success int, private bool) {
+	username := ctx.Param("id")
+	if !searchtext.ValidProfileName(username) {
+		ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Invalid username."})
+		return
+	}
+	req, cancel := context.WithTimeout(ctx.Request.Context(), 3*time.Second)
+	defer cancel()
+	res, err := profileread.Do(req, &asc.profile, func() (*pb.UserProfileRes, error) {
+		return asc.Client.GetUserProfile(req, &pb.UserProfileReq{Username: username, IsPrivate: private})
 	})
 
 	if err != nil {
@@ -201,7 +188,45 @@ func (asc *UserServiceClient) GetUserPublicProfile(ctx *gin.Context) {
 		}
 	}
 
-	ctx.JSON(http.StatusAccepted, &res)
+	// The private RPC shares this message type. Never forward it wholesale to
+	// anonymous clients, page caches or search engines.
+	if res == nil || res.Username != username {
+		ctx.AbortWithStatusJSON(http.StatusBadGateway, ReturnMessage{Message: "profile unavailable"})
+		return
+	}
+	if private {
+		ctx.JSON(success, res)
+		return
+	}
+	public := struct {
+		*pb.UserProfileRes
+		Followers *int64 `json:"followers,omitempty"`
+		Following *int64 `json:"following,omitempty"`
+	}{UserProfileRes: &pb.UserProfileRes{
+		Username: res.Username, FirstName: res.FirstName, LastName: res.LastName,
+		Bio: res.Bio, AvatarUrl: res.AvatarUrl, Address: res.Address, CreatedAt: res.CreatedAt,
+		Twitter: res.Twitter, Instagram: res.Instagram, Github: res.Github, Linkedin: res.Linkedin,
+		Topics: res.Topics, IsVerified: res.IsVerified,
+	}}
+	// Avoid count queries for lightweight author references and legacy clients.
+	if ctx.Query("include") == "counts" {
+		budget, stop := context.WithTimeout(req, 500*time.Millisecond)
+		defer stop()
+		counts, err := asc.profileCounts(budget, res.Username)
+		if err == nil && counts != nil {
+			public.Followers, public.Following = &counts.Followers, &counts.Following
+		} else if asc.log != nil {
+			// Start a local incident trace when the proxy supplied no valid ID.
+			trace, parseErr := uuid.Parse(ctx.GetHeader("X-Trace-ID"))
+			if parseErr != nil {
+				trace = uuid.New()
+			}
+			correlation := uuid.NewString()
+			ctx.Header("X-Request-ID", correlation)
+			asc.log.Warnw("Profile counts unavailable", "code", status.Code(err), "trace_id", trace.String(), "correlation_id", correlation)
+		}
+	}
+	ctx.JSON(success, public)
 }
 
 func (asc *UserServiceClient) GetUserActivities(ctx *gin.Context) {
@@ -1035,12 +1060,22 @@ func buildRedirectTarget(ctx *gin.Context, newPath string) string {
 	return newPath
 }
 
+func (asc *UserServiceClient) profileCounts(ctx context.Context, username string) (*pb.FollowerFollowingCountsResp, error) {
+	return profileread.Do(ctx, &asc.counts, func() (*pb.FollowerFollowingCountsResp, error) {
+		return asc.Client.GetFollowersFollowingCounts(ctx, &pb.UserDetailReq{Username: username})
+	})
+}
+
 func (asc *UserServiceClient) ConnectionCount(ctx *gin.Context) {
 	username := ctx.Param("username")
 
-	res, err := asc.Client.GetFollowersFollowingCounts(context.Background(), &pb.UserDetailReq{
-		Username: username,
-	})
+	if !searchtext.ValidProfileName(username) {
+		ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Invalid username."})
+		return
+	}
+	budget, cancel := context.WithTimeout(ctx.Request.Context(), time.Second)
+	defer cancel()
+	res, err := asc.profileCounts(budget, username)
 
 	if err != nil {
 		if status, ok := status.FromError(err); ok {
@@ -1177,7 +1212,7 @@ const (
 func (asc *UserServiceClient) SearchUserV2(ctx *gin.Context) {
 	start := time.Now()
 
-	rawQuery := strings.TrimSpace(ctx.Query("search_term"))
+	rawQuery := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(ctx.Query("search_term")), "@"))
 	if rawQuery == "" {
 		// Empty query is a client error — every match would be returned
 		// otherwise, which is both expensive and a privacy hazard.
@@ -1199,20 +1234,19 @@ func (asc *UserServiceClient) SearchUserV2(ctx *gin.Context) {
 	}
 
 	offsetInt, err := strconv.Atoi(ctx.DefaultQuery("offset", "0"))
-	if err != nil || offsetInt < 0 {
+	if err != nil || offsetInt < 0 || offsetInt > 2147483647 {
 		ctx.JSON(http.StatusBadRequest, gin.H{"message": "Invalid offset parameter"})
 		return
 	}
 
 	// Normalise the cache key on a lowercased query so "Alice" and "alice"
 	// share a cache entry. The DB-side ranking is already case-insensitive.
-	cacheKey := searchcache.CacheKeyInts("user:"+strings.ToLower(rawQuery), limitInt, offsetInt)
+	cacheKey := searchcache.CacheKeyInts("user-public-v2:"+strings.ToLower(rawQuery), limitInt, offsetInt)
 
 	cacheHit := false
 	if cached, cErr := asc.cache.Get(ctx.Request.Context(), cacheKey); cErr == nil && cached != "" {
 		cacheHit = true
 		searchcache.LogSearchEvent(asc.log, searchcache.Event{
-			Query:       rawQuery, // logged at debug-level only; see helper
 			Type:        "user",
 			Limit:       limitInt,
 			Offset:      offsetInt,
@@ -1254,7 +1288,7 @@ func (asc *UserServiceClient) SearchUserV2(ctx *gin.Context) {
 
 	// Pre-allocate the slice to the cap to avoid grow churn in the
 	// (common) full-page response case.
-	results := make([]*pb.User, 0, limitInt)
+	results := make([]publicSearchUser, 0, limitInt)
 	for {
 		resp, recvErr := stream.Recv()
 		if recvErr == io.EOF {
@@ -1270,7 +1304,11 @@ func (asc *UserServiceClient) SearchUserV2(ctx *gin.Context) {
 			ctx.JSON(http.StatusInternalServerError, gin.H{"message": "search failed"})
 			return
 		}
-		results = append(results, resp.Users...)
+		for _, user := range resp.GetUsers() {
+			if user.GetUsername() != "" {
+				results = append(results, searchUserFields(user))
+			}
+		}
 	}
 
 	payload := gin.H{
@@ -1286,7 +1324,6 @@ func (asc *UserServiceClient) SearchUserV2(ctx *gin.Context) {
 		// so we never let a flaky Redis turn into a user-visible 5xx.
 		asc.cache.Set(ctx.Request.Context(), cacheKey, string(body), searchV2CacheTTL)
 		searchcache.LogSearchEvent(asc.log, searchcache.Event{
-			Query:       rawQuery,
 			Type:        "user",
 			Limit:       limitInt,
 			Offset:      offsetInt,

@@ -226,10 +226,10 @@ func TestGetDiscussionRedactsTombstoneAttachments(t *testing.T) {
 					body: tc.body, status: tc.postStatus, self: tc.self, staff: tc.staff,
 					filesJSON: `[{"key":"discussions/post1/0","type":"image/png"}]`,
 				}))
-			mock.ExpectQuery(`SELECT r.public_id`).WithArgs("post1").
+			mock.ExpectQuery(`SELECT r.public_id`).WithArgs("post1", discussionReplyCap, "").
 				WillReturnRows(sqlmock.NewRows([]string{"public_id", "parent", "body", "status", "username", "gone", "created_at"}))
 
-			post, err := db.GetDiscussion(context.Background(), "viewer", "post1")
+			post, err := db.GetDiscussion(context.Background(), "viewer", "post1", "")
 			if err != nil {
 				t.Fatal(err)
 			}

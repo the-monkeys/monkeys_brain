@@ -32,7 +32,7 @@ func (d *eventListDB) GetUserAttendingEvents(ctx context.Context, req *pb.ListEv
 	return d.list(ctx, req)
 }
 
-func TestEventListsRedactOnlyAnonymousMeetingLinks(t *testing.T) {
+func TestEventListsNeverExposeMeetingLinks(t *testing.T) {
 	for _, method := range []struct {
 		name string
 		call func(*EventService, context.Context, *pb.ListEventsReq) (*pb.ListEventsResp, error)
@@ -52,9 +52,7 @@ func TestEventListsRedactOnlyAnonymousMeetingLinks(t *testing.T) {
 						{Id: 2, Slug: "in-person-event", Title: "In-person event", Status: "published", EventType: "in_person", Location: "Test venue"},
 					}
 					want := proto.Clone(&pb.ListEventsResp{Events: events, Total: 17}).(*pb.ListEventsResp)
-					if accountID == "" {
-						want.Events[0].MeetingLink = ""
-					}
+					want.Events[0].MeetingLink = ""
 					calls := 0
 					db := &eventListDB{list: func(_ context.Context, got *pb.ListEventsReq) ([]*pb.Event, int32, error) {
 						calls++
@@ -68,7 +66,7 @@ func TestEventListsRedactOnlyAnonymousMeetingLinks(t *testing.T) {
 						t.Fatal(err)
 					}
 					if !proto.Equal(got, want) {
-						t.Fatal("list must redact anonymous meeting links and preserve all other fields and totals")
+						t.Fatal("list must redact all meeting links and preserve all other fields and totals")
 					}
 					if calls != 1 || !proto.Equal(req, originalReq) {
 						t.Fatal("list must preserve filters and use one database list read")

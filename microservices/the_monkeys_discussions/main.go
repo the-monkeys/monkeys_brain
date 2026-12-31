@@ -66,7 +66,7 @@ func main() {
 	defer stop()
 
 	grpcServer := grpc.NewServer()
-	pb.RegisterDiscussionServiceServer(grpcServer, services.NewDiscussionService(db))
+	pb.RegisterDiscussionServiceServer(grpcServer, services.NewDiscussionService(db, services.DiscussionPublisher(ctx, cfg.RabbitMQ, log)))
 	healthServer := health.NewServer()
 	grpc_health_v1.RegisterHealthServer(grpcServer, healthServer)
 	healthServer.SetServingStatus("", grpc_health_v1.HealthCheckResponse_SERVING)

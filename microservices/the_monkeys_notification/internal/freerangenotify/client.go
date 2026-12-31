@@ -23,10 +23,30 @@ type Client struct {
 	http    *http.Client
 }
 
+type eventKey struct{}
+
+// WithEventID lets the FRN idempotency store recognize a replay after a lost response.
+func WithEventID(ctx context.Context, id, channel string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, eventKey{}, "monkeys-discussion-"+id+"-"+channel)
+}
+
+type eventTransport struct{}
+
+func (eventTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if id, ok := req.Context().Value(eventKey{}).(string); ok {
+		req = req.Clone(req.Context())
+		req.Header.Set("Idempotency-Key", id)
+	}
+	return http.DefaultTransport.RoundTrip(req)
+}
+
 func NewClient(baseURL, apiKey string, log *zap.SugaredLogger) *Client {
 	sdk := frn.New(apiKey,
 		frn.WithBaseURL(baseURL),
-		frn.WithTimeout(5*time.Second),
+		frn.WithHTTPClient(&http.Client{Timeout: 5 * time.Second, Transport: eventTransport{}}),
 	)
 	return &Client{
 		SDK:     sdk,

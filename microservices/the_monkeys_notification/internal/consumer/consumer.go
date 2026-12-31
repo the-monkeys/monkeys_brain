@@ -3,8 +3,10 @@ package consumer
 import (
 	"context"
 	"encoding/json"
+	"github.com/streadway/amqp"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -16,7 +18,7 @@ import (
 	"go.uber.org/zap"
 )
 
-func ConsumeFromQueue(mgr *rabbitmq.ConnManager, conf config.RabbitMQ, log *zap.SugaredLogger, frn *freerangenotify.Client, blogTitle BlogTitleFn) {
+func ConsumeFromQueue(mgr *rabbitmq.ConnManager, conf config.RabbitMQ, log *zap.SugaredLogger, frn *freerangenotify.Client, blogTitle BlogTitleFn, discussions *DiscussionAlerts) {
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
@@ -25,59 +27,109 @@ func ConsumeFromQueue(mgr *rabbitmq.ConnManager, conf config.RabbitMQ, log *zap.
 		os.Exit(0)
 	}()
 
-	go consumeQueue(mgr, conf.Queues[4], log, frn, blogTitle)
+	go consumeQueue(mgr, conf.Queues[4], log, frn, blogTitle, discussions)
+	go consumeSocial(mgr, conf.Queues[4], log, discussions)
 	select {}
 }
 
-func consumeQueue(mgr *rabbitmq.ConnManager, queueName string, log *zap.SugaredLogger, frn *freerangenotify.Client, blogTitle BlogTitleFn) {
+// A failed declaration or permission on the new queue must never reconnect
+// the channel carrying password resets and other existing notifications.
+func consumeSocial(mgr *rabbitmq.ConnManager, base string, log *zap.SugaredLogger, alerts *DiscussionAlerts) {
 	backoff := time.Second
-
 	for {
-		msgs, err := mgr.Channel().Consume(
-			queueName,
-			"",
-			true, // auto-ack
-			false,
-			false,
-			false,
-			nil,
-		)
+		ch, err := mgr.ConsumerChannel()
+		if err == nil {
+			var name string
+			name, err = rabbitmq.DiscussionQueue(ch, base)
+			if err == nil {
+				err = consumeChannel(ch, name, log, nil, nil, alerts)
+			}
+			_ = ch.Close()
+		}
 		if err != nil {
-			log.Errorf("Notification consumer: failed to register on queue '%s', reconnecting in %v: %v", queueName, backoff, err)
+			log.Warnw("Social inbox unavailable", "err", err)
+		} else {
+			backoff = time.Second
+		}
+		time.Sleep(backoff)
+		backoff = min(backoff*2, 30*time.Second)
+	}
+}
+
+func consumeQueue(mgr *rabbitmq.ConnManager, queueName string, log *zap.SugaredLogger, frn *freerangenotify.Client, blogTitle BlogTitleFn, discussions *DiscussionAlerts) {
+	backoff := time.Second
+	for {
+		err := consumeChannel(mgr.Channel(), queueName, log, frn, blogTitle, discussions)
+		if err != nil {
+			log.Warnw("Register notification consumer", "err", err)
 			time.Sleep(backoff)
-			if backoff *= 2; backoff > 30*time.Second {
-				backoff = 30 * time.Second
-			}
-			mgr.Reconnect()
-			continue
+			backoff = min(backoff*2, 30*time.Second)
+		} else {
+			backoff = time.Second
 		}
-
-		backoff = time.Second
-		log.Info("Notification consumer: registered on queue: ", queueName)
-
-		for d := range msgs {
-			user := models.TheMonkeysMessage{}
-			if err := json.Unmarshal(d.Body, &user); err != nil {
-				log.Errorf("Failed to unmarshal user from RabbitMQ: %v", err)
-				continue
-			}
-			log.Debugw("Notification consumer: message received",
-				"queue", queueName,
-				"action", user.Action,
-				"username", user.Username,
-				"account_id", user.AccountId,
-				"email", user.Email,
-			)
-			handleUserAction(user, log, frn, blogTitle)
-		}
-
-		log.Warn("Notification consumer: channel closed, reconnecting...")
 		mgr.Reconnect()
 	}
 }
 
+func consumeChannel(channel *amqp.Channel, queueName string, log *zap.SugaredLogger, frn *freerangenotify.Client, blogTitle BlogTitleFn, discussions *DiscussionAlerts) error {
+	if err := channel.Qos(8, 0, false); err != nil {
+		return err
+	}
+	msgs, err := channel.Consume(queueName, "", false, false, false, false, nil)
+	if err != nil {
+		return err
+	}
+	log.Infow("Notification consumer ready", "queue", queueName)
+	var pending sync.WaitGroup
+	ctx, cancel := context.WithCancel(context.Background())
+	for d := range msgs {
+		var user models.TheMonkeysMessage
+		var ack error
+		if err := json.Unmarshal(d.Body, &user); err != nil {
+			log.Errorw("Invalid notification envelope", "err", err)
+			ack = d.Reject(false)
+		} else if user.Action == constants.DISCUSSION_LIKE || user.Action == constants.DISCUSSION_REPLY {
+			pending.Go(func() {
+				var err error
+				if failed := discussions.deliver(ctx, user); failed != nil {
+					log.Warnw("Discussion delivery failed", "trace_id", user.TraceID, "correlation_id", user.CorrelationId, "redelivered", d.Redelivered, "err", failed)
+					err = d.Reject(!d.Redelivered)
+				} else {
+					err = d.Ack(false)
+				}
+				if err != nil {
+					log.Errorw("Settling discussion failed", "trace_id", user.TraceID, "correlation_id", user.CorrelationId, "err", err)
+				}
+			})
+			continue
+		} else if frn == nil {
+			ack = d.Reject(false)
+		} else {
+			// Preserve the existing at-most-once behavior of email and other actions.
+			ack = d.Ack(false)
+			if ack == nil {
+				handleUserAction(user, log, frn, blogTitle)
+			}
+		}
+		if ack != nil {
+			log.Errorw("Settling notification failed", "trace_id", user.TraceID, "correlation_id", user.CorrelationId, "err", ack)
+			break
+		}
+	}
+
+	cancel()
+	pending.Wait()
+	return nil
+}
+
 func handleUserAction(user models.TheMonkeysMessage, log *zap.SugaredLogger, frn *freerangenotify.Client, blogTitle BlogTitleFn) {
 	ctx := context.Background()
+	switch user.Action {
+	case constants.USER_FOLLOWED, constants.BLOG_LIKE:
+		if user.Username == user.NewUsername {
+			return
+		}
+	}
 	title := resolveBlogTitle(ctx, user, blogTitle)
 
 	switch user.Action {
@@ -240,7 +292,6 @@ func handleUserAction(user models.TheMonkeysMessage, log *zap.SugaredLogger, frn
 			UserID:   user.Username,
 			InAppTpl: constants.FRNTplLoginDetectedInApp,
 			SSETpl:   constants.FRNTplLoginDetectedSSE,
-			EmailTpl: constants.FRNTplLoginDetectedEmail,
 			Priority: "high",
 			Category: constants.FRNCategorySecurity,
 			Data: map[string]interface{}{

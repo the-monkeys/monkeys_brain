@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/the-monkeys/the_monkeys/common/searchtext"
 	"io"
 	"net/http"
 	"strings"
@@ -41,9 +42,12 @@ func NewUserSvc(dbConn database.UserDb, log *zap.SugaredLogger, config *config.C
 }
 
 func (us *UserSvc) GetUserProfile(ctx context.Context, req *pb.UserProfileReq) (*pb.UserProfileRes, error) {
+	if !searchtext.ValidProfileName(req.GetUsername()) {
+		return nil, status.Error(codes.InvalidArgument, "Invalid username.")
+	}
 	us.log.Debugf("profile info has been requested for user: %s.", req.Username)
 	if !req.IsPrivate {
-		userProfile, err := us.dbConn.GetUserProfile(req.Username)
+		userProfile, err := us.dbConn.GetUserProfile(ctx, req.Username)
 		if err != nil {
 			us.log.Errorf("error while fetching the public profile for user %s, err: %v", req.Username, err)
 			if err == sql.ErrNoRows {
@@ -1036,8 +1040,11 @@ func (us *UserSvc) SearchUser(stream pb.UserService_SearchUserServer) error {
 }
 
 func (us *UserSvc) GetFollowersFollowingCounts(ctx context.Context, req *pb.UserDetailReq) (*pb.FollowerFollowingCountsResp, error) {
+	if !searchtext.ValidProfileName(req.GetUsername()) {
+		return nil, status.Error(codes.InvalidArgument, "Invalid username.")
+	}
 	us.log.Debugf("fetching followers and following count for user: %s", req.Username)
-	followers, following, err := us.dbConn.GetFollowersAndFollowingsCounts(req.Username)
+	followers, following, err := us.dbConn.GetFollowersAndFollowingsCounts(ctx, req.Username)
 	if err != nil {
 		us.log.Errorf("error while fetching followers and following count for user %s, err: %v", req.Username, err)
 		if err == sql.ErrNoRows {

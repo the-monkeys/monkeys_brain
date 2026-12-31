@@ -1,6 +1,8 @@
 package discussions
 
 import (
+	"context"
+	"github.com/the-monkeys/the_monkeys/common/searchtext"
 	"net/http"
 	"time"
 
@@ -116,9 +118,17 @@ func (c *Client) listScope(ctx *gin.Context, slug string, followingOnly bool) {
 }
 
 func (c *Client) GetDiscussion(ctx *gin.Context) {
-	res, err := c.svc.GetDiscussion(ctx, &pb.DiscussionActionReq{
-		AccountId: accountID(ctx),
-		PublicId:  ctx.Param("id"),
+	target := ctx.Query("reply_id")
+	if !searchtext.ValidDiscussionID(target) {
+		ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Invalid reply ID."})
+		return
+	}
+	rpc, cancel := context.WithTimeout(ctx.Request.Context(), 3*time.Second)
+	defer cancel()
+	res, err := c.svc.GetDiscussion(rpc, &pb.DiscussionActionReq{
+		TargetReplyId: target,
+		AccountId:     accountID(ctx),
+		PublicId:      ctx.Param("id"),
 	})
 	if c.fail(ctx, err, "get discussion") {
 		return

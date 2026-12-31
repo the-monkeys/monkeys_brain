@@ -185,6 +185,13 @@ func insertDiscussionPost(ctx context.Context, tx *sql.Tx, authorID int64, group
 
 func (db *discussionDB) ListDiscussions(ctx context.Context, in discussions.ListInput) ([]*discussions.Post, error) {
 	slug := strings.TrimSpace(in.GroupSlug)
+	if scoped, valid := in.PublicFeed(); !valid {
+		return nil, status.Error(codes.InvalidArgument, "Invalid discussion feed.")
+	} else if scoped {
+		in.SearchQuery = strings.TrimSpace(in.SearchQuery)
+		in.ProfileUsername = strings.TrimSpace(in.ProfileUsername)
+		return db.listPublicParticipation(ctx, in)
+	}
 	if in.FollowingOnly {
 		if strings.TrimSpace(in.AccountID) == "" {
 			return nil, status.Error(codes.Unauthenticated, "Log in to see discussions from people you follow.")
@@ -287,12 +294,12 @@ func (db *discussionDB) listDiscussionFeed(ctx context.Context, in discussions.L
 	return posts, loadPolls(ctx, db.db, in.AccountID, posts)
 }
 
-func (db *discussionDB) GetDiscussion(ctx context.Context, accountID, publicID string) (*discussions.Post, error) {
+func (db *discussionDB) GetDiscussion(ctx context.Context, accountID, publicID, targetReplyID string) (*discussions.Post, error) {
 	post, err := loadDiscussion(ctx, db.db, accountID, publicID)
 	if err != nil {
 		return nil, err
 	}
-	replies, err := loadReplies(ctx, db.db, publicID)
+	replies, err := loadReplies(ctx, db.db, publicID, targetReplyID)
 	if err != nil {
 		return nil, err
 	}
@@ -661,17 +668,20 @@ func scanPosts(rows *sql.Rows, enforceRead bool) ([]*discussions.Post, error) {
 	return out, nil
 }
 
-func loadReplies(ctx context.Context, q querier, postPublicID string) ([]discussions.Reply, error) {
+func loadReplies(ctx context.Context, q querier, postPublicID, targetReplyID string) ([]discussions.Reply, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT r.public_id, COALESCE(parent.public_id, ''), r.body, r.status,
 		       COALESCE(ua.username, ''), r.author_id IS NULL, r.created_at
-		FROM discussion_replies r
-		JOIN discussion_posts p ON p.id = r.post_id
+		FROM discussion_posts p
+		CROSS JOIN LATERAL (
+		    (SELECT * FROM discussion_replies WHERE post_id = p.id ORDER BY created_at, id LIMIT $2)
+		    UNION
+		    SELECT * FROM discussion_replies WHERE post_id = p.id AND public_id = $3 AND status = 'visible'
+		) r
 		LEFT JOIN discussion_replies parent ON parent.id = r.parent_reply_id
 		LEFT JOIN user_account ua ON ua.id = r.author_id
 		WHERE p.public_id = $1
-		ORDER BY r.created_at
-		LIMIT `+strconv.Itoa(discussionReplyCap), postPublicID)
+		ORDER BY r.created_at, r.id`, postPublicID, discussionReplyCap, targetReplyID)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "could not load the replies")
 	}

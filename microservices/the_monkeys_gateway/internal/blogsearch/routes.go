@@ -129,10 +129,8 @@ func (h *Handlers) Search(ctx *gin.Context) {
 
 	if cached, cErr := h.cache.Get(ctx.Request.Context(), cacheKey); cErr == nil && cached != "" {
 		searchcache.LogSearchEvent(h.log, searchcache.Event{
-			Query:       q,
 			Type:        "posts",
 			Limit:       limit,
-			Cursor:      cursor,
 			ResultCount: -1,
 			CacheHit:    true,
 			Latency:     time.Since(started),
@@ -167,10 +165,8 @@ func (h *Handlers) Search(ctx *gin.Context) {
 	h.cache.Set(ctx.Request.Context(), cacheKey, string(body), searchCacheTTL)
 
 	searchcache.LogSearchEvent(h.log, searchcache.Event{
-		Query:       q,
 		Type:        "posts",
 		Limit:       limit,
-		Cursor:      cursor,
 		ResultCount: len(res.Hits),
 		CacheHit:    false,
 		Latency:     time.Since(started),
@@ -219,7 +215,6 @@ func (h *Handlers) Suggest(ctx *gin.Context) {
 
 	if cached, cErr := h.cache.Get(ctx.Request.Context(), cacheKey); cErr == nil && cached != "" {
 		searchcache.LogSearchEvent(h.log, searchcache.Event{
-			Query:       q,
 			Type:        "suggest",
 			Limit:       limit,
 			ResultCount: -1,
@@ -250,7 +245,6 @@ func (h *Handlers) Suggest(ctx *gin.Context) {
 	h.cache.Set(ctx.Request.Context(), cacheKey, string(body), suggestCacheTTL)
 
 	searchcache.LogSearchEvent(h.log, searchcache.Event{
-		Query:       q,
 		Type:        "suggest",
 		Limit:       limit,
 		ResultCount: len(res.Hits),

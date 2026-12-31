@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	authpb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_authz/pb"
@@ -36,8 +37,11 @@ func (*profilePrivacyAuthClient) Validate(_ context.Context, req *authpb.Validat
 
 type profilePrivacyClient struct {
 	pb.UserServiceClient
-	request *pb.UserProfileReq
-	err     error
+	request    *pb.UserProfileReq
+	countCalls int
+	countErr   error
+	deadline   time.Duration
+	err        error
 }
 
 func (f *profilePrivacyClient) GetUserProfile(_ context.Context, req *pb.UserProfileReq, _ ...grpc.CallOption) (*pb.UserProfileRes, error) {
@@ -45,11 +49,19 @@ func (f *profilePrivacyClient) GetUserProfile(_ context.Context, req *pb.UserPro
 	if f.err != nil {
 		return nil, f.err
 	}
-	res := &pb.UserProfileRes{Username: req.Username, AccountId: "alice-id", Bio: "Public biography"}
-	if req.IsPrivate {
-		res.DateOfBirth = "1990-01-02"
-	}
+	res := &pb.UserProfileRes{Username: req.Username, AccountId: "alice-id", Bio: "Public biography", ContactNumber: "555123456789", DateOfBirth: "1990-01-02"}
 	return res, nil
+}
+
+func (f *profilePrivacyClient) GetFollowersFollowingCounts(ctx context.Context, req *pb.UserDetailReq, _ ...grpc.CallOption) (*pb.FollowerFollowingCountsResp, error) {
+	f.countCalls++
+	if deadline, ok := ctx.Deadline(); ok {
+		f.deadline = time.Until(deadline)
+	}
+	if f.countErr != nil {
+		return nil, f.countErr
+	}
+	return &pb.FollowerFollowingCountsResp{Followers: 0, Following: 52}, nil
 }
 
 func profilePrivacyRouter(client *profilePrivacyClient) *gin.Engine {
@@ -136,6 +148,12 @@ func TestRegisteredProfilePrivacyIsolation(t *testing.T) {
 			} else if _, exists := profile["date_of_birth"]; exists {
 				t.Error("DOB leaked to non-private profile")
 			}
+			if !tc.private && (profile["contact_number"] != nil || profile["account_id"] != nil || strings.Contains(w.Body.String(), "555123456789")) {
+				t.Fatal("private fields crossed the public profile boundary")
+			}
+			if client.countCalls != 0 {
+				t.Fatal("legacy read fetched counts")
+			}
 			if _, exists := profile["email"]; exists {
 				t.Error("account email leaked into profile")
 			}
@@ -197,5 +215,29 @@ func TestRegisteredPublicSearchKeepsCachePolicy(t *testing.T) {
 	}
 	if got := w.Result().Header.Get("Vary"); got != "Origin" {
 		t.Errorf("public search Vary changed: %q", got)
+	}
+}
+
+func TestPublicProfileCombinedCounts(t *testing.T) {
+	client := &profilePrivacyClient{}
+	router := profilePrivacyRouter(client)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/user/public/alice?include=counts&is_private=true", nil))
+	var profile map[string]any
+	if w.Code != http.StatusAccepted || json.Unmarshal(w.Body.Bytes(), &profile) != nil || client.countCalls != 1 || profile["followers"] != float64(0) || profile["following"] != float64(52) || profile["contact_number"] != nil || profile["date_of_birth"] != nil || profile["account_id"] != nil {
+		t.Fatalf("invalid public response %s", w.Body.String())
+	}
+}
+
+func TestCountsTimeoutKeepsPublicProfile(t *testing.T) {
+	client := &profilePrivacyClient{countErr: context.DeadlineExceeded}
+	w := httptest.NewRecorder()
+	profilePrivacyRouter(client).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/user/public/alice?include=counts", nil))
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if client.deadline <= 0 || client.deadline > 500*time.Millisecond || body["username"] != "alice" || body["followers"] != nil || body["following"] != nil || body["contact_number"] != nil {
+		t.Fatal("expected bounded counts and public fallback")
 	}
 }

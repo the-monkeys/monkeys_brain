@@ -9,6 +9,7 @@ import (
 
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_group/pb"
 	"github.com/the-monkeys/the_monkeys/common/geo"
+	"github.com/the-monkeys/the_monkeys/common/searchtext"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -78,14 +79,8 @@ func clampLimit(limit int32) int32 {
 
 func groupListFilter(req *pb.ListGroupsReq) (args []any, where string) {
 	args = []any{}
-	conds := []string{"g.visibility = 'public'"}
-
-	if s := strings.TrimSpace(req.Status); s != "" {
-		args = append(args, s)
-		conds = append(conds, "g.status = $"+strconv.Itoa(len(args)))
-	} else {
-		conds = append(conds, "g.status = 'published'")
-	}
+	// Discovery never accepts a client override of publication state.
+	conds := []string{"g.visibility = 'public'", "g.status = 'published'"}
 	if c := strings.TrimSpace(req.Country); c != "" {
 		args = append(args, c)
 		conds = append(conds, "g.country ILIKE $"+strconv.Itoa(len(args)))
@@ -102,8 +97,8 @@ func groupListFilter(req *pb.ListGroupsReq) (args []any, where string) {
 		conds = append(conds, "g.city ILIKE $"+strconv.Itoa(len(args)))
 	}
 	if q := strings.TrimSpace(req.Query); q != "" {
-		args = append(args, "%"+q+"%")
-		conds = append(conds, "g.name ILIKE $"+strconv.Itoa(len(args)))
+		args = append(args, "%"+searchtext.Literal(q)+"%")
+		conds = append(conds, fmt.Sprintf("g.name ILIKE $%d ESCAPE '!'", len(args)))
 	}
 	if topics := cleanTopics(req.Topics); len(topics) > 0 {
 		args = append(args, topics)
@@ -171,7 +166,7 @@ func (db *groupDB) ListGroups(ctx context.Context, req *pb.ListGroupsReq) ([]*pb
 	}
 
 	limit := clampLimit(req.Limit)
-	orderBy := "g.member_count DESC, g.created_at DESC"
+	orderBy := "g.member_count DESC, g.created_at DESC, g.id DESC"
 	if req.UserLat != 0 && req.UserLng != 0 {
 		var extra []any
 		orderBy, extra = groupNearestOrderBy(req.UserLat, req.UserLng, len(args))
@@ -197,9 +192,8 @@ func (db *groupDB) ListGroups(ctx context.Context, req *pb.ListGroupsReq) ([]*pb
 	return groups, total, nil
 }
 
-// GetUserGroups returns the groups the target user actively belongs to, across
-// all statuses, stamping the viewer's role on each. The user is identified by
-// account id when present, otherwise username.
+// GetUserGroups keeps the full membership list available to My Groups.
+// Profiles show published public memberships and the viewer's own private groups.
 func (db *groupDB) GetUserGroups(ctx context.Context, req *pb.ListGroupsReq) ([]*pb.Group, int32, error) {
 	var (
 		userID int64
@@ -217,24 +211,30 @@ func (db *groupDB) GetUserGroups(ctx context.Context, req *pb.ListGroupsReq) ([]
 		return nil, 0, err
 	}
 
-	const membershipJoin = ` JOIN group_members gm ON gm.group_id = g.id
-		AND gm.user_id = $1 AND gm.status = 'active'`
-
-	publicFilter := ""
+	const membership = groupFrom + ` JOIN group_members gm ON gm.group_id = g.id
+        AND gm.user_id = $1 AND gm.status = 'active'`
+	const profileScope = ` WHERE g.status = 'published'
+        AND (g.visibility = 'public' OR (g.organizer_id = $1 AND ua.account_id = NULLIF($2, '')))`
+	const membershipScope = ` WHERE (g.visibility = 'public' AND g.status = 'published') OR EXISTS (
+            SELECT 1 FROM user_account WHERE id = $1 AND account_id = NULLIF($2, '')
+        )`
+	scope := membershipScope
+	if req.ProfileOnly {
+		scope = profileScope
+	}
+	viewer := req.AccountId
 	if req.PublicOnly {
-		publicFilter = " AND g.visibility = 'public' AND g.status = 'published'"
+		viewer = ""
 	}
 
 	var total int32
-	if err = db.db.QueryRowContext(ctx,
-		"SELECT COUNT(1)"+groupFrom+membershipJoin+publicFilter, userID).Scan(&total); err != nil {
+	if err = db.db.QueryRowContext(ctx, "SELECT COUNT(1)"+membership+scope, userID, viewer).Scan(&total); err != nil {
 		return nil, 0, status.Error(codes.Internal, "failed to count user groups")
 	}
 
-	limit := clampLimit(req.Limit)
 	rows, err := db.db.QueryContext(ctx,
-		"SELECT"+groupListColumns+", gm.role"+groupFrom+membershipJoin+publicFilter+
-			" ORDER BY g.name ASC LIMIT $2 OFFSET $3", userID, limit, req.Offset)
+		"SELECT"+groupListColumns+", gm.role"+membership+scope+
+			" ORDER BY g.name ASC LIMIT $3 OFFSET $4", userID, viewer, clampLimit(req.Limit), req.Offset)
 	if err != nil {
 		return nil, 0, status.Error(codes.Internal, "failed to list user groups")
 	}

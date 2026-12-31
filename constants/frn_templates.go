@@ -10,6 +10,13 @@ const (
 	FRNTplBlogLikedInApp   = "blog_liked_inapp"
 	FRNTplBlogLikedSSE     = "blog_liked_sse"
 
+	FRNTplDiscussionLikeInApp    = "discussion_like_inapp"
+	FRNTplDiscussionLikeSSE      = "discussion_like_sse"
+	FRNTplDiscussionCommentInApp = "discussion_comment_inapp"
+	FRNTplDiscussionCommentSSE   = "discussion_comment_sse"
+	FRNTplDiscussionReplyInApp   = "discussion_reply_inapp"
+	FRNTplDiscussionReplySSE     = "discussion_reply_sse"
+
 	// Collaboration
 	FRNTplCoAuthorInviteInApp  = "coauthor_invite_inapp"
 	FRNTplCoAuthorInviteSSE    = "coauthor_invite_sse"
@@ -30,7 +37,6 @@ const (
 	FRNTplEmailVerifiedInApp    = "email_verified_inapp"
 	FRNTplLoginDetectedInApp    = "login_detected_inapp"
 	FRNTplLoginDetectedSSE      = "login_detected_sse"
-	FRNTplLoginDetectedEmail    = "login_detected_email"
 	FRNTplPasswordResetReqInApp = "password_reset_requested_inapp"
 	FRNTplPasswordResetReqEmail = "password_reset_requested_email"
 	FRNTplEmailChangedInApp     = "email_changed_inapp"

@@ -1,6 +1,10 @@
 package discussions
 
-import "time"
+import (
+	"github.com/the-monkeys/the_monkeys/common/searchtext"
+	"strings"
+	"time"
+)
 
 // CreateInput is a new site post when GroupSlug is empty, otherwise a group post.
 type CreateInput struct {
@@ -16,10 +20,25 @@ type CreateInput struct {
 // ListInput pages a feed. An empty GroupSlug is the public site feed.
 // BeforePublicID is the last public id the client already has.
 type ListInput struct {
-	AccountID      string
-	GroupSlug      string
-	BeforePublicID string
-	FollowingOnly  bool
+	AccountID       string
+	GroupSlug       string
+	BeforePublicID  string
+	FollowingOnly   bool
+	ProfileUsername string
+	ProfileReplies  bool
+	SearchQuery     string
+	SearchReplies   bool
+}
+
+// PublicFeed validates the wire flags before a scoped read at either boundary.
+func (in ListInput) PublicFeed() (bool, bool) {
+	profile := in.ProfileUsername != "" || in.ProfileReplies
+	search := in.SearchQuery != "" || in.SearchReplies
+	if !profile && !search {
+		return false, true
+	}
+	filter := searchtext.Participation{Username: in.ProfileUsername, Query: in.SearchQuery, Before: in.BeforePublicID}
+	return true, profile != search && !in.FollowingOnly && strings.TrimSpace(in.GroupSlug) == "" && filter.Valid()
 }
 
 // ReplyInput adds a reply. ParentPublicID empty means a top-level reply.

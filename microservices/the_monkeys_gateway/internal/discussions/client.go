@@ -2,6 +2,7 @@ package discussions
 
 import (
 	"fmt"
+	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/profileread"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -24,6 +25,7 @@ const (
 
 // Client adapts the discussions gRPC service to REST.
 type Client struct {
+	feed     profileread.Guard
 	Recorder activity.Recorder
 	Activity apb.ActivityServiceClient
 	svc      pb.DiscussionServiceClient

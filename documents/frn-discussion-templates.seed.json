@@ -1,0 +1,58 @@
+{
+  "templates": [
+    {
+      "name": "discussion_like_inapp",
+      "channel": "in_app",
+      "locale": "en",
+      "subject": "Discussion activity",
+      "body": "@{{.actor_name}} liked your discussion",
+      "variables": ["actor_name"],
+      "metadata": { "category": "social", "priority": "normal" }
+    },
+    {
+      "name": "discussion_like_sse",
+      "channel": "sse",
+      "locale": "en",
+      "subject": "Discussion activity",
+      "body": "@{{.actor_name}} liked your discussion",
+      "variables": ["actor_name"],
+      "metadata": { "category": "social", "priority": "normal" }
+    },
+    {
+      "name": "discussion_comment_inapp",
+      "channel": "in_app",
+      "locale": "en",
+      "subject": "Discussion activity",
+      "body": "@{{.actor_name}} commented on your discussion",
+      "variables": ["actor_name"],
+      "metadata": { "category": "social", "priority": "normal" }
+    },
+    {
+      "name": "discussion_comment_sse",
+      "channel": "sse",
+      "locale": "en",
+      "subject": "Discussion activity",
+      "body": "@{{.actor_name}} commented on your discussion",
+      "variables": ["actor_name"],
+      "metadata": { "category": "social", "priority": "normal" }
+    },
+    {
+      "name": "discussion_reply_inapp",
+      "channel": "in_app",
+      "locale": "en",
+      "subject": "Discussion activity",
+      "body": "@{{.actor_name}} replied to your comment",
+      "variables": ["actor_name"],
+      "metadata": { "category": "social", "priority": "normal" }
+    },
+    {
+      "name": "discussion_reply_sse",
+      "channel": "sse",
+      "locale": "en",
+      "subject": "Discussion activity",
+      "body": "@{{.actor_name}} replied to your comment",
+      "variables": ["actor_name"],
+      "metadata": { "category": "social", "priority": "normal" }
+    }
+  ]
+}

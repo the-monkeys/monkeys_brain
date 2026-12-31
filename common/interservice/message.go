@@ -27,6 +27,8 @@ type Message struct {
 	Action              string    `json:"action,omitempty"`
 	Notification        string    `json:"notification,omitempty"`
 	UserStatus          string    `json:"user_status,omitempty"`
+	DiscussionID        string    `json:"discussion_id,omitempty"`
+	ReplyID             string    `json:"reply_id,omitempty"`
 	BlogId              string    `json:"blog_id,omitempty"`
 	BlogIds             []string  `json:"blog_ids,omitempty"`
 	BlogStatus          string    `json:"blog_status,omitempty"`
@@ -35,6 +37,7 @@ type Message struct {
 	ScheduleTime        time.Time `json:"schedule_time,omitempty"`
 	Timezone            string    `json:"timezone,omitempty"`
 	AnalysisRequestedAt time.Time `json:"analysis_requested_at,omitempty"`
+	TraceID             string    `json:"trace_id,omitempty"`
 	CorrelationId       string    `json:"correlation_id,omitempty"`
 	Priority            string    `json:"priority,omitempty"`
 	EventSlug           string    `json:"event_slug,omitempty"`
@@ -66,6 +69,8 @@ type messageDTO struct {
 	Action              string     `json:"action,omitempty"`
 	Notification        string     `json:"notification,omitempty"`
 	UserStatus          string     `json:"user_status,omitempty"`
+	DiscussionID        string     `json:"discussion_id,omitempty"`
+	ReplyID             string     `json:"reply_id,omitempty"`
 	BlogId              string     `json:"blog_id,omitempty"`
 	BlogIds             []string   `json:"blog_ids,omitempty"`
 	BlogStatus          string     `json:"blog_status,omitempty"`
@@ -75,6 +80,7 @@ type messageDTO struct {
 	ScheduleTime        *time.Time `json:"schedule_time,omitempty"`
 	Timezone            string     `json:"timezone,omitempty"`
 	AnalysisRequestedAt *time.Time `json:"analysis_requested_at,omitempty"`
+	TraceID             string     `json:"trace_id,omitempty"`
 	CorrelationId       string     `json:"correlation_id,omitempty"`
 	Priority            string     `json:"priority,omitempty"`
 	EventSlug           string     `json:"event_slug,omitempty"`
@@ -92,29 +98,31 @@ type messageDTO struct {
 
 func (m Message) MarshalJSON() ([]byte, error) {
 	d := messageDTO{
-		Id:            m.Id,
-		AccountId:     m.AccountId,
-		Username:      m.Username,
-		NewUsername:   m.NewUsername,
-		FirstName:     m.FirstName,
-		LastName:      m.LastName,
-		Email:         m.Email,
-		LoginMethod:   m.LoginMethod,
-		ClientId:      m.ClientId,
-		Client:        m.Client,
-		IpAddress:     m.IpAddress,
-		Ip:            m.IpAddress,
-		Action:        m.Action,
-		Notification:  m.Notification,
-		UserStatus:    m.UserStatus,
-		BlogId:        m.BlogId,
-		BlogIds:       m.BlogIds,
-		BlogStatus:    m.BlogStatus,
-		Status:        m.BlogStatus,
-		BlogTitle:     m.BlogTitle,
-		Tags:          m.Tags,
-		Timezone:      m.Timezone,
-		CorrelationId: m.CorrelationId,
+		Id:           m.Id,
+		AccountId:    m.AccountId,
+		Username:     m.Username,
+		NewUsername:  m.NewUsername,
+		FirstName:    m.FirstName,
+		LastName:     m.LastName,
+		Email:        m.Email,
+		LoginMethod:  m.LoginMethod,
+		ClientId:     m.ClientId,
+		Client:       m.Client,
+		IpAddress:    m.IpAddress,
+		Ip:           m.IpAddress,
+		Action:       m.Action,
+		Notification: m.Notification,
+		UserStatus:   m.UserStatus,
+		DiscussionID: m.DiscussionID,
+		ReplyID:      m.ReplyID,
+		BlogId:       m.BlogId,
+		BlogIds:      m.BlogIds,
+		BlogStatus:   m.BlogStatus,
+		Status:       m.BlogStatus,
+		BlogTitle:    m.BlogTitle,
+		Tags:         m.Tags,
+		Timezone:     m.Timezone,
+		TraceID:      m.TraceID, CorrelationId: m.CorrelationId,
 		Priority:      m.Priority,
 		EventSlug:     m.EventSlug,
 		EventTitle:    m.EventTitle,
@@ -161,6 +169,8 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 	m.Action = d.Action
 	m.Notification = d.Notification
 	m.UserStatus = d.UserStatus
+	m.DiscussionID = d.DiscussionID
+	m.ReplyID = d.ReplyID
 	m.BlogId = d.BlogId
 	m.BlogIds = d.BlogIds
 	m.BlogStatus = d.BlogStatus
@@ -176,6 +186,7 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 	if d.AnalysisRequestedAt != nil {
 		m.AnalysisRequestedAt = *d.AnalysisRequestedAt
 	}
+	m.TraceID = d.TraceID
 	m.CorrelationId = d.CorrelationId
 	m.Priority = d.Priority
 	m.EventSlug = d.EventSlug

@@ -616,9 +616,13 @@ type ListDiscussionsReq struct {
 	GroupSlug      string                 `protobuf:"bytes,2,opt,name=group_slug,json=groupSlug,proto3" json:"group_slug,omitempty"`
 	BeforePublicId string                 `protobuf:"bytes,3,opt,name=before_public_id,json=beforePublicId,proto3" json:"before_public_id,omitempty"`
 	// Optional authenticated filter. False preserves the existing public feed.
-	FollowingOnly bool `protobuf:"varint,4,opt,name=following_only,json=followingOnly,proto3" json:"following_only,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	FollowingOnly   bool   `protobuf:"varint,4,opt,name=following_only,json=followingOnly,proto3" json:"following_only,omitempty"`
+	ProfileUsername string `protobuf:"bytes,5,opt,name=profile_username,json=profileUsername,proto3" json:"profile_username,omitempty"`
+	ProfileReplies  bool   `protobuf:"varint,6,opt,name=profile_replies,json=profileReplies,proto3" json:"profile_replies,omitempty"`
+	SearchQuery     string `protobuf:"bytes,7,opt,name=search_query,json=searchQuery,proto3" json:"search_query,omitempty"`
+	SearchReplies   bool   `protobuf:"varint,8,opt,name=search_replies,json=searchReplies,proto3" json:"search_replies,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ListDiscussionsReq) Reset() {
@@ -679,13 +683,45 @@ func (x *ListDiscussionsReq) GetFollowingOnly() bool {
 	return false
 }
 
+func (x *ListDiscussionsReq) GetProfileUsername() string {
+	if x != nil {
+		return x.ProfileUsername
+	}
+	return ""
+}
+
+func (x *ListDiscussionsReq) GetProfileReplies() bool {
+	if x != nil {
+		return x.ProfileReplies
+	}
+	return false
+}
+
+func (x *ListDiscussionsReq) GetSearchQuery() string {
+	if x != nil {
+		return x.SearchQuery
+	}
+	return ""
+}
+
+func (x *ListDiscussionsReq) GetSearchReplies() bool {
+	if x != nil {
+		return x.SearchReplies
+	}
+	return false
+}
+
 type ListDiscussionsResp struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Discussions []*Discussion          `protobuf:"bytes,1,rep,name=discussions,proto3" json:"discussions,omitempty"`
 	// Confirms the service applied the filter during a rolling upgrade.
-	FollowingOnly bool `protobuf:"varint,2,opt,name=following_only,json=followingOnly,proto3" json:"following_only,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	FollowingOnly   bool   `protobuf:"varint,2,opt,name=following_only,json=followingOnly,proto3" json:"following_only,omitempty"`
+	ProfileUsername string `protobuf:"bytes,3,opt,name=profile_username,json=profileUsername,proto3" json:"profile_username,omitempty"`
+	ProfileReplies  bool   `protobuf:"varint,4,opt,name=profile_replies,json=profileReplies,proto3" json:"profile_replies,omitempty"`
+	SearchApplied   bool   `protobuf:"varint,5,opt,name=search_applied,json=searchApplied,proto3" json:"search_applied,omitempty"`
+	SearchReplies   bool   `protobuf:"varint,6,opt,name=search_replies,json=searchReplies,proto3" json:"search_replies,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ListDiscussionsResp) Reset() {
@@ -732,10 +768,39 @@ func (x *ListDiscussionsResp) GetFollowingOnly() bool {
 	return false
 }
 
+func (x *ListDiscussionsResp) GetProfileUsername() string {
+	if x != nil {
+		return x.ProfileUsername
+	}
+	return ""
+}
+
+func (x *ListDiscussionsResp) GetProfileReplies() bool {
+	if x != nil {
+		return x.ProfileReplies
+	}
+	return false
+}
+
+func (x *ListDiscussionsResp) GetSearchApplied() bool {
+	if x != nil {
+		return x.SearchApplied
+	}
+	return false
+}
+
+func (x *ListDiscussionsResp) GetSearchReplies() bool {
+	if x != nil {
+		return x.SearchReplies
+	}
+	return false
+}
+
 type DiscussionActionReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	AccountId     string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
 	PublicId      string                 `protobuf:"bytes,2,opt,name=public_id,json=publicId,proto3" json:"public_id,omitempty"`
+	TargetReplyId string                 `protobuf:"bytes,3,opt,name=target_reply_id,json=targetReplyId,proto3" json:"target_reply_id,omitempty"` // GetDiscussion only, include this reply outside the first page
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -780,6 +845,13 @@ func (x *DiscussionActionReq) GetAccountId() string {
 func (x *DiscussionActionReq) GetPublicId() string {
 	if x != nil {
 		return x.PublicId
+	}
+	return ""
+}
+
+func (x *DiscussionActionReq) GetTargetReplyId() string {
+	if x != nil {
+		return x.TargetReplyId
 	}
 	return ""
 }
@@ -1167,21 +1239,30 @@ const file_apis_serviceconn_gateway_discussion_pb_gw_discussion_proto_rawDesc = 
 	"\x0eDiscussionResp\x12:\n" +
 	"\n" +
 	"discussion\x18\x01 \x01(\v2\x1a.discussion_svc.DiscussionR\n" +
-	"discussion\"\xa3\x01\n" +
+	"discussion\"\xc1\x02\n" +
 	"\x12ListDiscussionsReq\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1d\n" +
 	"\n" +
 	"group_slug\x18\x02 \x01(\tR\tgroupSlug\x12(\n" +
 	"\x10before_public_id\x18\x03 \x01(\tR\x0ebeforePublicId\x12%\n" +
-	"\x0efollowing_only\x18\x04 \x01(\bR\rfollowingOnly\"z\n" +
+	"\x0efollowing_only\x18\x04 \x01(\bR\rfollowingOnly\x12)\n" +
+	"\x10profile_username\x18\x05 \x01(\tR\x0fprofileUsername\x12'\n" +
+	"\x0fprofile_replies\x18\x06 \x01(\bR\x0eprofileReplies\x12!\n" +
+	"\fsearch_query\x18\a \x01(\tR\vsearchQuery\x12%\n" +
+	"\x0esearch_replies\x18\b \x01(\bR\rsearchReplies\"\x9c\x02\n" +
 	"\x13ListDiscussionsResp\x12<\n" +
 	"\vdiscussions\x18\x01 \x03(\v2\x1a.discussion_svc.DiscussionR\vdiscussions\x12%\n" +
-	"\x0efollowing_only\x18\x02 \x01(\bR\rfollowingOnly\"Q\n" +
+	"\x0efollowing_only\x18\x02 \x01(\bR\rfollowingOnly\x12)\n" +
+	"\x10profile_username\x18\x03 \x01(\tR\x0fprofileUsername\x12'\n" +
+	"\x0fprofile_replies\x18\x04 \x01(\bR\x0eprofileReplies\x12%\n" +
+	"\x0esearch_applied\x18\x05 \x01(\bR\rsearchApplied\x12%\n" +
+	"\x0esearch_replies\x18\x06 \x01(\bR\rsearchReplies\"y\n" +
 	"\x13DiscussionActionReq\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1b\n" +
-	"\tpublic_id\x18\x02 \x01(\tR\bpublicId\"\x8e\x01\n" +
+	"\tpublic_id\x18\x02 \x01(\tR\bpublicId\x12&\n" +
+	"\x0ftarget_reply_id\x18\x03 \x01(\tR\rtargetReplyId\"\x8e\x01\n" +
 	"\x12ReplyDiscussionReq\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1b\n" +
