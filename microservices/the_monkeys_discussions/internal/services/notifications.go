@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/the-monkeys/the_monkeys/common/interservice"
 	"github.com/the-monkeys/the_monkeys/config"
@@ -19,7 +20,9 @@ func DiscussionPublisher(ctx context.Context, cfg config.RabbitMQ, log *zap.Suga
 	}
 	pending := make(chan interservice.Message, 128)
 	go func() {
-		broker := rabbitmq.NewConnManager(cfg)
+		var broker rabbitmq.Conn
+		var queue string
+		defer func() { broker.Close() }()
 		for {
 			select {
 			case <-ctx.Done():
@@ -27,10 +30,33 @@ func DiscussionPublisher(ctx context.Context, cfg config.RabbitMQ, log *zap.Suga
 			case msg := <-pending:
 				payload, err := json.Marshal(msg)
 				if err == nil {
-					err = broker.PublishReliable(cfg.Exchange, cfg.RoutingKeys[4], payload, 2)
+					for attempt := 0; attempt < 4; attempt++ {
+						if attempt > 0 {
+							select {
+							case <-ctx.Done():
+								return
+							case <-time.After(time.Second << (attempt - 1)):
+							}
+						}
+						if broker.Channel == nil {
+							broker, err = rabbitmq.GetConnContext(ctx, cfg)
+							if err != nil {
+								continue
+							}
+							queue, err = rabbitmq.DiscussionQueue(broker.Channel, cfg.Queues[4])
+						}
+						if err == nil {
+							err = broker.PublishReliable("", queue, payload, 1)
+						}
+						if err == nil {
+							break
+						}
+						broker.Close()
+						broker = rabbitmq.Conn{}
+					}
 				}
 				if err != nil {
-					log.Warnw("Failed to enqueue discussion alert", "action", msg.Action, "err", err)
+					log.Warnw("Discussion publish failed", "trace_id", msg.TraceID, "correlation_id", msg.CorrelationId, "action", msg.Action, "err", err)
 				}
 			}
 		}
@@ -38,8 +64,9 @@ func DiscussionPublisher(ctx context.Context, cfg config.RabbitMQ, log *zap.Suga
 	return func(msg interservice.Message) {
 		select {
 		case pending <- msg:
-		default:
-			log.Warnw("Discussion notification buffer full", "action", msg.Action)
+		case <-ctx.Done():
+		case <-time.After(250 * time.Millisecond):
+			log.Warnw("Discussion publish queue saturated", "action", msg.Action, "trace_id", msg.TraceID, "correlation_id", msg.CorrelationId)
 		}
 	}
 }

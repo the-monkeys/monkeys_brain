@@ -98,7 +98,7 @@ func groupListFilter(req *pb.ListGroupsReq) (args []any, where string) {
 	}
 	if q := strings.TrimSpace(req.Query); q != "" {
 		args = append(args, "%"+searchtext.Literal(q)+"%")
-		conds = append(conds, "g.name ILIKE $"+strconv.Itoa(len(args))+" ESCAPE '!'")
+		conds = append(conds, fmt.Sprintf("g.name ILIKE $%d ESCAPE '!'", len(args)))
 	}
 	if topics := cleanTopics(req.Topics); len(topics) > 0 {
 		args = append(args, topics)
@@ -192,9 +192,8 @@ func (db *groupDB) ListGroups(ctx context.Context, req *pb.ListGroupsReq) ([]*pb
 	return groups, total, nil
 }
 
-// GetUserGroups returns the groups the target user actively belongs to, across
-// all statuses, stamping the viewer's role on each. The user is identified by
-// account id when present, otherwise username.
+// GetUserGroups keeps the full membership list available to My Groups.
+// Profiles show published public memberships and the viewer's own private groups.
 func (db *groupDB) GetUserGroups(ctx context.Context, req *pb.ListGroupsReq) ([]*pb.Group, int32, error) {
 	var (
 		userID int64
@@ -212,24 +211,30 @@ func (db *groupDB) GetUserGroups(ctx context.Context, req *pb.ListGroupsReq) ([]
 		return nil, 0, err
 	}
 
-	const membershipJoin = ` JOIN group_members gm ON gm.group_id = g.id
-		AND gm.user_id = $1 AND gm.status = 'active'`
-
-	publicFilter := ""
+	const membership = groupFrom + ` JOIN group_members gm ON gm.group_id = g.id
+        AND gm.user_id = $1 AND gm.status = 'active'`
+	const profileScope = ` WHERE g.status = 'published'
+        AND (g.visibility = 'public' OR (g.organizer_id = $1 AND ua.account_id = NULLIF($2, '')))`
+	const membershipScope = ` WHERE (g.visibility = 'public' AND g.status = 'published') OR EXISTS (
+            SELECT 1 FROM user_account WHERE id = $1 AND account_id = NULLIF($2, '')
+        )`
+	scope := membershipScope
+	if req.ProfileOnly {
+		scope = profileScope
+	}
+	viewer := req.AccountId
 	if req.PublicOnly {
-		publicFilter = " AND g.visibility = 'public' AND g.status = 'published'"
+		viewer = ""
 	}
 
 	var total int32
-	if err = db.db.QueryRowContext(ctx,
-		"SELECT COUNT(1)"+groupFrom+membershipJoin+publicFilter, userID).Scan(&total); err != nil {
+	if err = db.db.QueryRowContext(ctx, "SELECT COUNT(1)"+membership+scope, userID, viewer).Scan(&total); err != nil {
 		return nil, 0, status.Error(codes.Internal, "failed to count user groups")
 	}
 
-	limit := clampLimit(req.Limit)
 	rows, err := db.db.QueryContext(ctx,
-		"SELECT"+groupListColumns+", gm.role"+groupFrom+membershipJoin+publicFilter+
-			" ORDER BY g.name ASC LIMIT $2 OFFSET $3", userID, limit, req.Offset)
+		"SELECT"+groupListColumns+", gm.role"+membership+scope+
+			" ORDER BY g.name ASC LIMIT $3 OFFSET $4", userID, viewer, clampLimit(req.Limit), req.Offset)
 	if err != nil {
 		return nil, 0, status.Error(codes.Internal, "failed to list user groups")
 	}

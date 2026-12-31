@@ -97,6 +97,7 @@ message ListDiscussionsResp {
 message DiscussionActionReq {
     string account_id = 1;
     string public_id = 2;
+    string target_reply_id = 3; // GetDiscussion only, include this reply outside the first page
 }
 
 message ReplyDiscussionReq {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -765,8 +766,9 @@ func (db *eventDB) GetEvent(ctx context.Context, slug, viewerAccountID string) (
 
 // filter incrementally builds a parameterised WHERE clause.
 type filter struct {
-	conds []string
-	args  []any
+	publicOnly bool
+	conds      []string
+	args       []any
 }
 
 // add appends a condition; cond must contain a single $%d placeholder.
@@ -966,7 +968,7 @@ func (db *eventDB) list(ctx context.Context, req *pb.ListEventsReq, f *filter, j
 		return nil, 0, err
 	}
 	if collapse {
-		if err := db.hydrateUpcomingDates(ctx, events); err != nil {
+		if err := db.hydrateUpcomingDates(ctx, events, f.publicOnly); err != nil {
 			return nil, 0, err
 		}
 	}
@@ -980,18 +982,24 @@ func (db *eventDB) ListEvents(ctx context.Context, req *pb.ListEventsReq) ([]*pb
 	}
 
 	f := &filter{}
-	if req.Status == StatusPublished || req.Status == StatusLive || req.Status == StatusCompleted {
+	if slices.Contains(publicStatuses, req.Status) {
 		f.add("e.status = $%d", req.Status)
 	} else if req.DateFilter == DateFilterPast {
 		f.add("e.status = ANY($%d)", publicStatuses)
 	} else {
 		f.add("e.status = ANY($%d)", liveStatuses)
 	}
-	f.addRaw("e.visibility = 'public'")
-	// A public event may still belong to a private or unpublished group.
-	f.addRaw("(e.group_id IS NULL OR EXISTS (SELECT 1 FROM groups g WHERE g.id = e.group_id AND g.visibility = 'public' AND g.status = 'published'))")
+	publicEventVisibility(f)
 	commonFilters(f, req)
 	return db.list(ctx, req, f, "", collapseDiscoverySeries(req))
+}
+
+// Apply the same restrictions to individual dates in a recurring series.
+const publicEventScope = "e.visibility = 'public' AND (e.group_id IS NULL OR EXISTS (SELECT 1 FROM groups g WHERE g.id = e.group_id AND g.visibility = 'public' AND g.status = 'published'))"
+
+func publicEventVisibility(f *filter) {
+	f.publicOnly = true
+	f.addRaw(publicEventScope)
 }
 
 // GetGroupEvents lists the events attached to a community. Members (any active
@@ -1053,10 +1061,13 @@ func (db *eventDB) GetUserEvents(ctx context.Context, req *pb.ListEventsReq) ([]
 	if err != nil {
 		return nil, 0, err
 	}
+	if !self {
+		publicEventVisibility(f)
+	}
 	switch {
 	case req.Status != "":
-		if req.Status == StatusDraft && !self {
-			return nil, 0, status.Error(codes.PermissionDenied, "drafts are private")
+		if !self && !slices.Contains(publicStatuses, req.Status) {
+			return nil, 0, status.Error(codes.PermissionDenied, "event status is private")
 		}
 		f.add("e.status = $%d", req.Status)
 	case req.DateFilter == DateFilterPast:
@@ -1110,8 +1121,9 @@ const upcomingDatesQuery = `
 		SELECT series_id, start_time FROM (
 			SELECT series_id, start_time,
 				ROW_NUMBER() OVER (PARTITION BY series_id ORDER BY start_time ASC) AS rn
-			FROM events
+			FROM events e
 			WHERE series_id = ANY($1)
+			  AND (NOT $4 OR (` + publicEventScope + `))
 			  AND status = ANY($2)
 			  AND end_time >= NOW()
 		) upcoming
@@ -1119,7 +1131,7 @@ const upcomingDatesQuery = `
 
 // hydrateUpcomingDates fills Event.UpcomingDates (max 3 starts) for collapsed
 // series rows so the card can show "Sep 5 · 12 · 19" without extra round trips.
-func (db *eventDB) hydrateUpcomingDates(ctx context.Context, events []*pb.Event) error {
+func (db *eventDB) hydrateUpcomingDates(ctx context.Context, events []*pb.Event, publicOnly bool) error {
 	seriesIDs := make([]int64, 0)
 	seen := make(map[int64]struct{})
 	bySeries := make(map[int64][]*pb.Event)
@@ -1137,7 +1149,7 @@ func (db *eventDB) hydrateUpcomingDates(ctx context.Context, events []*pb.Event)
 		return nil
 	}
 
-	rows, err := db.db.QueryContext(ctx, upcomingDatesQuery, seriesIDs, liveStatuses, maxUpcomingDates)
+	rows, err := db.db.QueryContext(ctx, upcomingDatesQuery, seriesIDs, liveStatuses, maxUpcomingDates, publicOnly)
 	if err != nil {
 		return status.Errorf(codes.Internal, "failed to load series dates")
 	}

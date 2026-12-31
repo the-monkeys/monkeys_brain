@@ -89,16 +89,18 @@ func (gsc *GroupServiceClient) ListGroups(ctx *gin.Context) {
 
 // GetUserGroups lists the groups a user organizes or belongs to.
 func (gsc *GroupServiceClient) GetUserGroups(ctx *gin.Context) {
+	ctx.Header("Cache-Control", "private, no-store")
 	limit, offset := page(ctx)
 
 	res, err := gsc.Client.GetUserGroups(ctx, &pb.ListGroupsReq{
-		Limit:      limit,
-		Offset:     offset,
-		Status:     ctx.Query("status"),
-		PublicOnly: ctx.Query("public_only") == "1" || ctx.Query("public_only") == "true",
-		AccountId:  accountID(ctx),
-		Username:   ctx.Param("username"),
-		ClientInfo: clientInfo(ctx),
+		Limit:       limit,
+		Offset:      offset,
+		Status:      ctx.Query("status"),
+		ProfileOnly: ctx.Query("profile_only") == "1",
+		PublicOnly:  ctx.Query("public_only") == "1" || ctx.Query("public_only") == "true",
+		AccountId:   accountID(ctx),
+		Username:    ctx.Param("username"),
+		ClientInfo:  clientInfo(ctx),
 	})
 	if gsc.fail(ctx, err, "get user groups") {
 		return

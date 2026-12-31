@@ -151,7 +151,8 @@ message ListGroupsReq {
     double user_lat = 12;
     double user_lng = 13;
     int32 radius = 14;       // search radius in km
-    bool public_only = 15;   // profile: published public groups only
+    bool public_only = 15;   // published public groups only
+    bool profile_only = 16;  // published memberships, private only for their organizer
 }
 
 message ListGroupsResp {

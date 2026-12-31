@@ -279,6 +279,15 @@ This line was previously commented out and had to be uncommented along with the 
 
 ### Discussion and login rollout
 
+Deploy Notification before Discussions so the consumer understands the new actions.
+Both declare a durable queue named after the existing notification queue with a
+`.discussions` suffix on the same broker. Verify queue declaration permission,
+default exchange publishing and a connected consumer before enabling the producer.
+This isolates social retries from password and login delivery without a new service.
+For rollback, revert the producer first, drain pending discussion deliveries, then revert Notification.
+Verify the FRN idempotency store is enabled before relying on replay protection for lost responses.
+The inbox key stays stable for retries of the same event. SSE is best effort after inbox acceptance.
+
 Run these commands from the backend root before deploying the notification
 service. Use the existing Monkeys application's server-side `FRN_BASE_URL`
 (ending in `/v1`), `FRN_API_KEY` and `FRN_APP_ID` in the intended environment.
@@ -305,8 +314,7 @@ and SSE for likes, comments and replies. The other two come from the
 [core seed](frn-core-templates.seed.json) for login alerts. Leave any existing
 login email template installed. The consumer stops requesting it on deployment.
 Password changes and reset mail are unaffected. No global email setting changes.
-Rollback only requires reverting the notification service. Unused templates
-can stay in FreeRange Notify.
+After rolling back the producer and then the consumer, unused templates can stay in FreeRange Notify.
 
 ### 5.1 Template Constants
 

@@ -2,58 +2,44 @@ package discussions
 
 import (
 	"context"
+	"github.com/the-monkeys/the_monkeys/common/searchtext"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_discussion/pb"
+	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/profileread"
 )
 
 func (c *Client) ListProfile(ctx *gin.Context) {
-	ctx.Header("Cache-Control", "private, no-store")
-	username := strings.TrimSpace(ctx.Param("username"))
-	tab := ctx.DefaultQuery("tab", "discussions")
-	if username == "" || len(username) > 255 || (tab != "discussions" && tab != "replies") {
-		ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Invalid profile feed."})
-		return
-	}
-	replies := tab == "replies"
-	res, err := c.svc.ListDiscussions(ctx.Request.Context(), &pb.ListDiscussionsReq{
-		ProfileUsername: username, ProfileReplies: replies, AccountId: accountID(ctx), BeforePublicId: ctx.Query("before_id"),
-	})
-	if c.fail(ctx, err, "list profile discussions") {
-		return
-	}
-	// Old services ignore the profile fields and would otherwise return the site feed.
-	if res.GetProfileUsername() != username || res.GetProfileReplies() != replies {
-		ctx.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "Profile discussions are temporarily unavailable."})
-		return
-	}
-	writeParticipation(ctx, res, replies)
+	c.participation(ctx, searchtext.Participation{Username: strings.TrimSpace(ctx.Param("username"))})
 }
 
-// Search is always public in scope, including when the viewer is a group member.
-// Authentication only personalizes the normal vote and interaction state.
+// Even for a signed-in viewer, only the vote and interaction state is personalized.
 func (c *Client) Search(ctx *gin.Context) {
+	c.participation(ctx, searchtext.Participation{Query: strings.TrimSpace(ctx.Query("q"))})
+}
+
+func (c *Client) participation(ctx *gin.Context, filter searchtext.Participation) {
 	ctx.Header("Cache-Control", "private, no-store")
-	q, tab := strings.TrimSpace(ctx.Query("q")), ctx.DefaultQuery("tab", "discussions")
-	cursor := ctx.Query("before_id")
-	if len(q) > 256 || len([]rune(q)) < 2 || strings.ContainsRune(q, 0) || len(cursor) > 64 || (tab != "discussions" && tab != "replies") {
-		ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Invalid discussion search."})
+	tab := ctx.DefaultQuery("tab", "discussions")
+	filter.Before = ctx.Query("before_id")
+	if !filter.Valid() || (tab != "discussions" && tab != "replies") {
+		ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Invalid discussion feed."})
 		return
 	}
-	replies := tab == "replies"
+	replies, search := tab == "replies", filter.Query != ""
+	req := &pb.ListDiscussionsReq{AccountId: accountID(ctx), BeforePublicId: filter.Before, ProfileUsername: filter.Username, ProfileReplies: !search && replies, SearchQuery: filter.Query, SearchReplies: search && replies}
 	rpc, cancel := context.WithTimeout(ctx.Request.Context(), 2*time.Second)
 	defer cancel()
-	res, err := c.svc.ListDiscussions(rpc, &pb.ListDiscussionsReq{
-		SearchQuery: q, SearchReplies: replies, AccountId: accountID(ctx), BeforePublicId: cursor,
-	})
-	if c.fail(ctx, err, "search discussions") {
+	res, err := profileread.Do(rpc, &c.feed, func() (*pb.ListDiscussionsResp, error) { return c.svc.ListDiscussions(rpc, req) })
+	if c.fail(ctx, err, "list public discussions") {
 		return
 	}
-	if !res.GetSearchApplied() || res.GetSearchReplies() != replies {
-		ctx.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "Discussion search is temporarily unavailable."})
+	// During rolling upgrades, never substitute the legacy site feed.
+	if res.GetSearchApplied() != search || res.GetSearchReplies() != req.SearchReplies || res.GetProfileUsername() != req.ProfileUsername || res.GetProfileReplies() != req.ProfileReplies {
+		ctx.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "Discussion feed is temporarily unavailable."})
 		return
 	}
 	writeParticipation(ctx, res, replies)

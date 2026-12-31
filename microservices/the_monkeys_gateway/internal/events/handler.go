@@ -270,6 +270,7 @@ func (esc *EventServiceClient) ListEvents(ctx *gin.Context) {
 }
 
 func (esc *EventServiceClient) GetUserEvents(ctx *gin.Context) {
+	ctx.Header("Cache-Control", "private, no-store")
 	res, err := esc.Client.GetUserEvents(ctx, listQuery(ctx))
 	if esc.fail(ctx, err, "list user events") {
 		return

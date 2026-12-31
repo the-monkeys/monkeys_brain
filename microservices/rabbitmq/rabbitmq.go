@@ -1,7 +1,10 @@
 package rabbitmq
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"sync"
@@ -17,25 +20,62 @@ var log = logger.ZapForService("rabbitmq")
 
 // Conn represents a RabbitMQ connection with a channel.
 type Conn struct {
+	stop       func() bool
 	Connection *amqp.Connection
 	Channel    *amqp.Channel
 	confirmCh  chan amqp.Confirmation // single shared confirm listener
 	pubMu      *sync.Mutex            // serialize publish+confirm to avoid confirmation mismatch
 }
 
+// DiscussionQueue isolates slow social deliveries from password and login
+// messages. RabbitMQ automatically binds each queue on the default exchange.
+func DiscussionQueue(ch *amqp.Channel, notifications string) (string, error) {
+	queue, err := ch.QueueDeclare(notifications+".discussions", true, false, false, false, nil)
+	return queue.Name, err
+}
+
 // GetConn establishes a connection to RabbitMQ and returns a Conn struct.
 func GetConn(conf config.RabbitMQ) (Conn, error) {
+	return GetConnContext(context.Background(), conf)
+}
+
+// GetConnContext binds the connection lifetime to its worker.
+func GetConnContext(ctx context.Context, conf config.RabbitMQ) (Conn, error) {
 	connString := fmt.Sprintf("amqp://%s:%s@%s:%s/%s", conf.Username, conf.Password, conf.Host, conf.Port, conf.VirtualHost)
 
-	conn, err := amqp.DialConfig(connString, amqp.Config{
-		Heartbeat: 10 * time.Second, // Set the heartbeat interval to 10 seconds
-	})
+	cfg := amqp.Config{Heartbeat: 10 * time.Second}
+	var stop func() bool
+	if ctx.Done() != nil {
+		cfg.Dial = func(network, address string) (net.Conn, error) {
+			socket, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, address)
+			if err != nil {
+				return nil, err
+			}
+			if err := socket.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				return nil, errors.Join(err, socket.Close())
+			}
+			stop = context.AfterFunc(ctx, func() {
+				if err := socket.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+					log.Warnw("Closing RabbitMQ socket", "err", err)
+				}
+			})
+			return socket, nil
+		}
+	}
+	conn, err := amqp.DialConfig(connString, cfg)
+	if err != nil && stop != nil {
+		stop()
+	}
+
 	if err != nil {
 		return Conn{}, fmt.Errorf("failed to connect to RabbitMQ: %w", err)
 	}
 
 	ch, err := conn.Channel()
 	if err != nil {
+		if stop != nil {
+			stop()
+		}
 		if cerr := conn.Close(); cerr != nil {
 			log.Errorf("failed to close connection after channel error: %v", cerr)
 		}
@@ -43,6 +83,7 @@ func GetConn(conf config.RabbitMQ) (Conn, error) {
 	}
 
 	connection := Conn{
+		stop:       stop,
 		Connection: conn,
 		Channel:    ch,
 	}
@@ -241,7 +282,10 @@ func (c Conn) publishAndWaitConfirm(exchangeName, routingKey string, message []b
 	// other non-reliable publishes that generated confirms we never consumed.
 	for {
 		select {
-		case <-c.confirmCh:
+		case _, ok := <-c.confirmCh:
+			if !ok {
+				return amqp.Confirmation{}, amqp.ErrClosed
+			}
 		default:
 			goto drained
 		}
@@ -258,7 +302,10 @@ drained:
 	}
 
 	select {
-	case confirm := <-c.confirmCh:
+	case confirm, ok := <-c.confirmCh:
+		if !ok {
+			return amqp.Confirmation{}, amqp.ErrClosed
+		}
 		return confirm, nil
 	case <-time.After(5 * time.Second):
 		return amqp.Confirmation{}, fmt.Errorf("timed out waiting for broker confirmation")
@@ -357,6 +404,13 @@ func (m *ConnManager) reconnectIfStale(oldGen uint64) Conn {
 	return m.conn
 }
 
+// ConsumerChannel isolates queue declaration failures. The caller owns
+// this channel only, never the underlying shared connection.
+func (m *ConnManager) ConsumerChannel() (*amqp.Channel, error) {
+	c, _ := m.connSnapshot()
+	return c.Connection.Channel()
+}
+
 // Channel returns the current *amqp.Channel. Consumers call this to register
 // with Consume(); they must call Reconnect() and re-register when msgs closes.
 func (m *ConnManager) Channel() *amqp.Channel {
@@ -401,6 +455,9 @@ func (m *ConnManager) PublishMessage(exchange, routingKey string, message []byte
 
 // Close closes the RabbitMQ connection and channel gracefully.
 func (c Conn) Close() {
+	if c.stop != nil {
+		c.stop()
+	}
 	if c.Channel != nil {
 		if err := c.Channel.Close(); err != nil {
 			log.Errorf("failed to close channel: %v", err)

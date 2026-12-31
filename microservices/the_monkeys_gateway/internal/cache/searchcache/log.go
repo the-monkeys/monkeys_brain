@@ -16,11 +16,9 @@ import (
 // zap fields scattered across handlers) lets us build Grafana / Loki queries
 // against stable field names: `search_event:"true"`, `latency_ms:>200`, etc.
 type Event struct {
-	Query       string        // raw user query (already-trimmed)
 	Type        string        // "posts" | "authors" | "all" | "suggest"
 	Limit       int           // requested page size after caps
 	Offset      int           // legacy offset; 0 for cursor pagination
-	Cursor      string        // opaque cursor, empty for first page
 	ResultCount int           // results returned to client
 	CacheHit    bool          // true when served from searchcache
 	Latency     time.Duration // gateway-side wall clock
@@ -39,11 +37,9 @@ func LogSearchEvent(log *zap.SugaredLogger, e Event) {
 		return
 	}
 	log.Infow("search_event",
-		"q", e.Query,
 		"type", e.Type,
 		"limit", e.Limit,
 		"offset", e.Offset,
-		"cursor", e.Cursor,
 		"result_count", e.ResultCount,
 		"cache_hit", e.CacheHit,
 		"latency_ms", e.Latency.Milliseconds(),

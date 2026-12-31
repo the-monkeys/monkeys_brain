@@ -35,7 +35,7 @@ type UserDb interface {
 	CheckIfUsernameExist(username string) (*models.TheMonkeysUser, error)
 	CheckIfAccIdExist(accountId string) (*models.TheMonkeysUser, error)
 	GetMyProfile(username string) (*models.UserProfileRes, error)
-	GetUserProfile(username string) (*models.UserAccount, error)
+	GetUserProfile(ctx context.Context, username string) (*models.UserAccount, error)
 	GetAllTopicsFromDb() (*pb.GetTopicsResponse, error)
 	GetAllCategories() (*pb.GetAllCategoriesRes, error)
 	GetUserActivities(userId int64) (*pb.UserActivityResp, error)
@@ -56,7 +56,7 @@ type UserDb interface {
 	GetBlogLikeCount(blogId string) (int64, error)
 	FindUsersWithPagination(searchTerm string, limit int, offset int) ([]models.UserAccount, error)
 	FindUsersV2(ctx context.Context, searchTerm string, limit, offset int) ([]models.UserAccount, error)
-	GetFollowersAndFollowingsCounts(username string) (int, int, error)
+	GetFollowersAndFollowingsCounts(ctx context.Context, username string) (int, int, error)
 	GetBlogByBlogId(blogId string) (*models.Blog, error)
 	GetUsersByAccountIds(accIds []string) ([]models.UserProfileRes, error)
 	// Update queries
@@ -145,11 +145,11 @@ func NewUserDbHandler(cfg *config.Config, log *zap.SugaredLogger) (UserDb, error
 }
 
 // To get User Profile
-func (uh *uDBHandler) GetUserProfile(username string) (*models.UserAccount, error) {
+func (uh *uDBHandler) GetUserProfile(ctx context.Context, username string) (*models.UserAccount, error) {
 	var tmu models.UserAccount
 
 	// Step 1: Fetch user profile information from the user_account table
-	err := uh.db.QueryRow(`
+	err := uh.db.QueryRowContext(ctx, `
 		SELECT id, username, first_name, last_name, bio, avatar_url, created_at, address, linkedin, github, twitter, instagram, is_verified 
 		FROM user_account WHERE username = $1;`, username).
 		Scan(&tmu.Id, &tmu.UserName, &tmu.FirstName, &tmu.LastName, &tmu.Bio, &tmu.AvatarUrl, &tmu.CreatedAt,
@@ -161,7 +161,7 @@ func (uh *uDBHandler) GetUserProfile(username string) (*models.UserAccount, erro
 	}
 
 	// Step 2: Fetch user's interests by joining user_interest and topics tables
-	rows, err := uh.db.Query(`
+	rows, err := uh.db.QueryContext(ctx, `
 		SELECT t.description 
 		FROM topics t
 		JOIN user_interest ui ON t.id = ui.topics_id

@@ -254,35 +254,32 @@ func (s *EventService) redactForViewer(ctx context.Context, event *pb.Event, acc
 
 func (s *EventService) ListEvents(ctx context.Context, req *pb.ListEventsReq) (*pb.ListEventsResp, error) {
 	events, total, err := s.db.ListEvents(ctx, req)
-	return listResp(req.GetAccountId(), events, total, err)
+	return listResp(events, total, err)
 }
 
 func (s *EventService) GetUserEvents(ctx context.Context, req *pb.ListEventsReq) (*pb.ListEventsResp, error) {
 	events, total, err := s.db.GetUserEvents(ctx, req)
-	return listResp(req.GetAccountId(), events, total, err)
+	return listResp(events, total, err)
 }
 
 func (s *EventService) GetUserAttendingEvents(ctx context.Context, req *pb.ListEventsReq) (*pb.ListEventsResp, error) {
 	events, total, err := s.db.GetUserAttendingEvents(ctx, req)
-	return listResp(req.GetAccountId(), events, total, err)
+	return listResp(events, total, err)
 }
 
 func (s *EventService) GetGroupEvents(ctx context.Context, req *pb.ListEventsReq) (*pb.ListEventsResp, error) {
 	events, total, err := s.db.GetGroupEvents(ctx, req)
-	return listResp(req.GetAccountId(), events, total, err)
+	return listResp(events, total, err)
 }
 
-func listResp(accountID string, events []*pb.Event, total int32, err error) (*pb.ListEventsResp, error) {
+func listResp(events []*pb.Event, total int32, err error) (*pb.ListEventsResp, error) {
 	if err != nil {
 		return nil, err
 	}
-	// List rows contain attendee-only join links; anonymous discovery must
-	// not expose them. Preserve existing authenticated list behavior.
-	if accountID == "" {
-		for _, event := range events {
-			if event != nil {
-				event.MeetingLink = ""
-			}
+	// Only event detail verifies host or confirmed attendance.
+	for _, event := range events {
+		if event != nil {
+			event.MeetingLink = ""
 		}
 	}
 	return &pb.ListEventsResp{Events: events, Total: total}, nil

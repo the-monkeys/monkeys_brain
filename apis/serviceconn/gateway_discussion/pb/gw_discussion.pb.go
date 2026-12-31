@@ -800,6 +800,7 @@ type DiscussionActionReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	AccountId     string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
 	PublicId      string                 `protobuf:"bytes,2,opt,name=public_id,json=publicId,proto3" json:"public_id,omitempty"`
+	TargetReplyId string                 `protobuf:"bytes,3,opt,name=target_reply_id,json=targetReplyId,proto3" json:"target_reply_id,omitempty"` // GetDiscussion only, include this reply outside the first page
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -844,6 +845,13 @@ func (x *DiscussionActionReq) GetAccountId() string {
 func (x *DiscussionActionReq) GetPublicId() string {
 	if x != nil {
 		return x.PublicId
+	}
+	return ""
+}
+
+func (x *DiscussionActionReq) GetTargetReplyId() string {
+	if x != nil {
+		return x.TargetReplyId
 	}
 	return ""
 }
@@ -1249,11 +1257,12 @@ const file_apis_serviceconn_gateway_discussion_pb_gw_discussion_proto_rawDesc = 
 	"\x10profile_username\x18\x03 \x01(\tR\x0fprofileUsername\x12'\n" +
 	"\x0fprofile_replies\x18\x04 \x01(\bR\x0eprofileReplies\x12%\n" +
 	"\x0esearch_applied\x18\x05 \x01(\bR\rsearchApplied\x12%\n" +
-	"\x0esearch_replies\x18\x06 \x01(\bR\rsearchReplies\"Q\n" +
+	"\x0esearch_replies\x18\x06 \x01(\bR\rsearchReplies\"y\n" +
 	"\x13DiscussionActionReq\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1b\n" +
-	"\tpublic_id\x18\x02 \x01(\tR\bpublicId\"\x8e\x01\n" +
+	"\tpublic_id\x18\x02 \x01(\tR\bpublicId\x12&\n" +
+	"\x0ftarget_reply_id\x18\x03 \x01(\tR\rtargetReplyId\"\x8e\x01\n" +
 	"\x12ReplyDiscussionReq\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1b\n" +

@@ -117,7 +117,6 @@ func ZapRequestLogger() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		path := c.Request.URL.Path
-		query := c.Request.URL.RawQuery
 
 		c.Next()
 
@@ -127,7 +126,6 @@ func ZapRequestLogger() gin.HandlerFunc {
 		lg.Debugw("request",
 			"method", c.Request.Method,
 			"path", path,
-			"query", query,
 			"status", status,
 			"latency_ms", latency.Milliseconds(),
 			"client_ip", c.ClientIP(),

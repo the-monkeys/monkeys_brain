@@ -135,7 +135,7 @@ func (s *stubDB) ListDiscussions(context.Context, discussions.ListInput) ([]*dis
 	return []*discussions.Post{s.post}, nil
 }
 
-func (s *stubDB) GetDiscussion(context.Context, string, string) (*discussions.Post, error) {
+func (s *stubDB) GetDiscussion(context.Context, string, string, string) (*discussions.Post, error) {
 	return s.post, s.err
 }
 
@@ -211,7 +211,7 @@ func TestDiscussionAlertsOnlyForCommittedInteractions(t *testing.T) {
 		t.Fatalf("unexpected alerts %+v", alerts)
 	}
 	for _, a := range alerts {
-		if a.AccountId != "actor" || a.DiscussionID != "post-id" || a.Username != "" || a.Email != "" || a.Notification != "" {
+		if a.CorrelationId == "" || a.AccountId != "actor" || a.DiscussionID != "post-id" || a.Username != "" || a.Email != "" || a.Notification != "" {
 			t.Fatalf("bad payload %+v", a)
 		}
 	}

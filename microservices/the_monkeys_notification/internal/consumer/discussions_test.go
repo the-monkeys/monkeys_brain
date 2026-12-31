@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"text/template"
 	"time"
 
@@ -17,12 +18,23 @@ import (
 	"go.uber.org/zap"
 )
 
-type claims map[string]bool
+type claims map[string]string
 
 func (c claims) SetNX(_ context.Context, key string, _ interface{}, ttl time.Duration) *redis.BoolCmd {
-	fresh := !c[key]
-	c[key] = ttl == 24*time.Hour
+	fresh := c[key] == ""
+	if fresh && ttl == pendingTTL {
+		c[key] = "pending"
+	}
 	return redis.NewBoolResult(fresh, nil)
+}
+func (c claims) Get(_ context.Context, key string) *redis.StringCmd {
+	return redis.NewStringResult(c[key], nil)
+}
+func (c claims) Set(_ context.Context, key string, value interface{}, ttl time.Duration) *redis.StatusCmd {
+	if ttl == 24*time.Hour {
+		c[key] = value.(string)
+	}
+	return redis.NewStatusResult("OK", nil)
 }
 func (c claims) Del(_ context.Context, keys ...string) *redis.IntCmd {
 	delete(c, keys[0])
@@ -133,7 +145,7 @@ func TestDiscussionRoutingAndDeduplication(t *testing.T) {
 func TestDiscussionClaimAfterDeliveryFailure(t *testing.T) {
 	for _, fail := range []string{"in_app", "sse"} {
 		cache := claims{}
-		alerts := DiscussionAlerts{cache: cache, participants: func(context.Context, string, string, string) (string, string, bool, error) {
+		alerts := DiscussionAlerts{cache: cache, log: zap.NewNop().Sugar(), participants: func(context.Context, string, string, string) (string, string, bool, error) {
 			return "alice", "owner", false, nil
 		}, send: func(_ context.Context, p frn.NotificationSendParams) error {
 			if p.Channel == fail {
@@ -142,8 +154,89 @@ func TestDiscussionClaimAfterDeliveryFailure(t *testing.T) {
 			return nil
 		}}
 		err := alerts.deliver(context.Background(), models.TheMonkeysMessage{AccountId: "actor", DiscussionID: "post", Action: constants.DISCUSSION_LIKE})
-		if err == nil || (len(cache) == 0) != (fail == "in_app") {
+		if (err != nil) != (fail == "in_app") || (len(cache) == 0) != (fail == "in_app") {
 			t.Fatalf("claim state after failing %s: %v", fail, cache)
 		}
 	}
+}
+
+type failingRelease struct {
+	claims
+	live bool
+}
+
+func (c *failingRelease) Del(ctx context.Context, keys ...string) *redis.IntCmd {
+	_, bounded := ctx.Deadline()
+	c.live = ctx.Err() == nil && bounded
+	return redis.NewIntResult(0, errors.New("redis unavailable"))
+}
+
+func TestAlertRecovery(t *testing.T) {
+	msg := models.TheMonkeysMessage{AccountId: "actor", DiscussionID: "thread", Action: constants.DISCUSSION_LIKE}
+	var lookups, writes, refreshes int
+	a := DiscussionAlerts{cache: claims{}, log: zap.NewNop().Sugar(),
+		participants: func(context.Context, string, string, string) (string, string, bool, error) {
+			lookups++
+			if lookups == 1 {
+				return "", "", false, context.DeadlineExceeded
+			}
+			return "alice", "bob", false, nil
+		},
+		send: func(_ context.Context, p frn.NotificationSendParams) error {
+			if p.Channel == "sse" {
+				refreshes++
+				return context.DeadlineExceeded
+			}
+			writes++
+			if writes == 1 {
+				return context.DeadlineExceeded
+			}
+			return nil
+		}}
+	for i := 0; i < 2; i++ {
+		if err := a.deliver(context.Background(), msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if writes != 2 || refreshes != 1 {
+		t.Fatalf("writes %d, refreshes %d", writes, refreshes)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cache := &failingRelease{claims: claims{}}
+	a.cache = cache
+	a.send = func(context.Context, frn.NotificationSendParams) error { cancel(); return context.DeadlineExceeded }
+	if err := a.attempt(ctx, msg); err == nil || !cache.live {
+		t.Fatal("cleanup needs an independent deadline")
+	}
+	for _, state := range cache.claims {
+		if state != "pending" {
+			t.Fatal("failed claim treated as delivered")
+		}
+	}
+	if err := a.attempt(context.Background(), msg); err == nil {
+		t.Fatal("pending delivery must not be acknowledged")
+	}
+}
+
+func TestFailedCleanupRecoversAfterLease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := &failingRelease{claims: claims{}}
+		sends := 0
+		a := DiscussionAlerts{cache: c, log: zap.NewNop().Sugar(),
+			participants: func(context.Context, string, string, string) (string, string, bool, error) {
+				return "a", "b", false, nil
+			},
+			send: func(_ context.Context, p frn.NotificationSendParams) error {
+				sends++
+				if sends == 1 {
+					time.AfterFunc(pendingTTL, func() { clear(c.claims) })
+					return context.DeadlineExceeded
+				}
+				return nil
+			}}
+		if err := a.deliver(t.Context(), models.TheMonkeysMessage{AccountId: "a", Action: constants.DISCUSSION_LIKE, DiscussionID: "x"}); err != nil || sends != 3 {
+			t.Fatalf("delivery attempts %d: %v", sends, err)
+		}
+	})
 }

@@ -67,3 +67,18 @@ func TestProfileListScopeAndPagination(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectInvalidParticipationCursor(t *testing.T) {
+	for _, route := range []string{"/profile/alice?before_id=bad%00id", "/search?q=term&before_id=bad%00id", "/detail/abc?reply_id=bad%00id"} {
+		router := gin.New()
+		client := &Client{}
+		router.GET("/profile/:username", client.ListProfile)
+		router.GET("/search", client.Search)
+		router.GET("/detail/:id", client.GetDiscussion)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, route, nil))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("%s: got %d", route, w.Code)
+		}
+	}
+}

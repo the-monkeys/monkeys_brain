@@ -771,10 +771,10 @@ func (uh *uDBHandler) FindUsersWithPagination(searchTerm string, limit int, offs
 	return users, nil
 }
 
-func (uh *uDBHandler) GetFollowersAndFollowingsCounts(username string) (int, int, error) {
+func (uh *uDBHandler) GetFollowersAndFollowingsCounts(ctx context.Context, username string) (int, int, error) {
 	// One snapshot and round trip. Independent counts avoid multiplying joins.
 	var followers, following int
-	err := uh.db.QueryRow(`
+	err := uh.db.QueryRowContext(ctx, `
 		WITH target AS (SELECT id FROM user_account WHERE username = $1)
 		SELECT (SELECT count(*) FROM user_follows WHERE following_id = (SELECT id FROM target)),
 		       (SELECT count(*) FROM user_follows WHERE follower_id = (SELECT id FROM target))`,

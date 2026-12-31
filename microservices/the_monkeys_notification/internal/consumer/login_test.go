@@ -35,7 +35,7 @@ func TestAccountDeliveryChannels(t *testing.T) {
 			}))
 			log := zap.NewNop().Sugar()
 			client := freerangenotify.NewClient(server.URL+"/v1", "local-only", log)
-			handleUserAction(models.TheMonkeysMessage{Username: "reader", Action: tc.action, LoginMethod: tc.method}, log, client, nil, nil)
+			handleUserAction(models.TheMonkeysMessage{Username: "reader", Action: tc.action, LoginMethod: tc.method}, log, client, nil)
 			server.Close()
 			if len(sent) != 2 {
 				t.Fatalf("expected in_app and %s only, got %d sends", tc.secondChannel, len(sent))

@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"github.com/google/uuid"
+	"github.com/the-monkeys/the_monkeys/common/searchtext"
 
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_discussion/pb"
 	"github.com/the-monkeys/the_monkeys/common/interservice"
@@ -61,7 +63,7 @@ func (s *DiscussionService) create(ctx context.Context, req *pb.CreateDiscussion
 }
 
 func (s *DiscussionService) ListDiscussions(ctx context.Context, req *pb.ListDiscussionsReq) (*pb.ListDiscussionsResp, error) {
-	posts, err := s.db.ListDiscussions(ctx, discussions.ListInput{
+	input := discussions.ListInput{
 		AccountID:       req.GetAccountId(),
 		GroupSlug:       req.GetGroupSlug(),
 		BeforePublicID:  req.GetBeforePublicId(),
@@ -70,7 +72,11 @@ func (s *DiscussionService) ListDiscussions(ctx context.Context, req *pb.ListDis
 		ProfileReplies:  req.GetProfileReplies(),
 		SearchQuery:     req.GetSearchQuery(),
 		SearchReplies:   req.GetSearchReplies(),
-	})
+	}
+	if _, valid := input.PublicFeed(); !valid {
+		return nil, status.Error(codes.InvalidArgument, "Invalid discussion feed.")
+	}
+	posts, err := s.db.ListDiscussions(ctx, input)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +90,10 @@ func (s *DiscussionService) ListDiscussions(ctx context.Context, req *pb.ListDis
 }
 
 func (s *DiscussionService) GetDiscussion(ctx context.Context, req *pb.DiscussionActionReq) (*pb.DiscussionResp, error) {
-	post, err := s.db.GetDiscussion(ctx, req.GetAccountId(), req.GetPublicId())
+	if !searchtext.ValidDiscussionID(req.GetTargetReplyId()) {
+		return nil, status.Error(codes.InvalidArgument, "Invalid reply ID.")
+	}
+	post, err := s.db.GetDiscussion(ctx, req.GetAccountId(), req.GetPublicId(), req.GetTargetReplyId())
 	if err != nil {
 		return nil, err
 	}
@@ -102,9 +111,20 @@ func (s *DiscussionService) ReplyToDiscussion(ctx context.Context, req *pb.Reply
 		return nil, err
 	}
 	if s.notify != nil {
-		s.notify(interservice.Message{Action: constants.DISCUSSION_REPLY, AccountId: req.GetAccountId(), DiscussionID: req.GetPublicId(), ReplyID: reply.PublicID})
+		s.notify(interservice.Message{TraceID: notificationTrace(ctx), CorrelationId: uuid.NewString(), Action: constants.DISCUSSION_REPLY, AccountId: req.GetAccountId(), DiscussionID: req.GetPublicId(), ReplyID: reply.PublicID})
 	}
 	return &pb.ReplyDiscussionResp{Reply: replyProto(*reply)}, nil
+}
+
+// Keep the upstream trace when present. Each published action still has
+// its own stable correlation ID for replay protection.
+func notificationTrace(ctx context.Context) string {
+	for _, value := range metadata.ValueFromIncomingContext(ctx, "x-trace-id") {
+		if id, err := uuid.Parse(value); err == nil {
+			return id.String()
+		}
+	}
+	return uuid.NewString()
 }
 
 func (s *DiscussionService) LikeDiscussion(ctx context.Context, req *pb.DiscussionActionReq) (*pb.LikeDiscussionResp, error) {
@@ -113,7 +133,7 @@ func (s *DiscussionService) LikeDiscussion(ctx context.Context, req *pb.Discussi
 		return nil, err
 	}
 	if liked && s.notify != nil {
-		s.notify(interservice.Message{Action: constants.DISCUSSION_LIKE, AccountId: req.GetAccountId(), DiscussionID: req.GetPublicId()})
+		s.notify(interservice.Message{TraceID: notificationTrace(ctx), CorrelationId: uuid.NewString(), Action: constants.DISCUSSION_LIKE, AccountId: req.GetAccountId(), DiscussionID: req.GetPublicId()})
 	}
 	return &pb.LikeDiscussionResp{Liked: liked}, nil
 }

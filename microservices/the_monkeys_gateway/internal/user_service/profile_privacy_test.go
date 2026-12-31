@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	authpb "github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_authz/pb"
@@ -38,6 +39,8 @@ type profilePrivacyClient struct {
 	pb.UserServiceClient
 	request    *pb.UserProfileReq
 	countCalls int
+	countErr   error
+	deadline   time.Duration
 	err        error
 }
 
@@ -50,8 +53,14 @@ func (f *profilePrivacyClient) GetUserProfile(_ context.Context, req *pb.UserPro
 	return res, nil
 }
 
-func (f *profilePrivacyClient) GetFollowersFollowingCounts(_ context.Context, req *pb.UserDetailReq, _ ...grpc.CallOption) (*pb.FollowerFollowingCountsResp, error) {
+func (f *profilePrivacyClient) GetFollowersFollowingCounts(ctx context.Context, req *pb.UserDetailReq, _ ...grpc.CallOption) (*pb.FollowerFollowingCountsResp, error) {
 	f.countCalls++
+	if deadline, ok := ctx.Deadline(); ok {
+		f.deadline = time.Until(deadline)
+	}
+	if f.countErr != nil {
+		return nil, f.countErr
+	}
 	return &pb.FollowerFollowingCountsResp{Followers: 0, Following: 52}, nil
 }
 
@@ -217,5 +226,18 @@ func TestPublicProfileCombinedCounts(t *testing.T) {
 	var profile map[string]any
 	if w.Code != http.StatusAccepted || json.Unmarshal(w.Body.Bytes(), &profile) != nil || client.countCalls != 1 || profile["followers"] != float64(0) || profile["following"] != float64(52) || profile["contact_number"] != nil || profile["date_of_birth"] != nil || profile["account_id"] != nil {
 		t.Fatalf("invalid public response %s", w.Body.String())
+	}
+}
+
+func TestCountsTimeoutKeepsPublicProfile(t *testing.T) {
+	client := &profilePrivacyClient{countErr: context.DeadlineExceeded}
+	w := httptest.NewRecorder()
+	profilePrivacyRouter(client).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/user/public/alice?include=counts", nil))
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if client.deadline <= 0 || client.deadline > 500*time.Millisecond || body["username"] != "alice" || body["followers"] != nil || body["following"] != nil || body["contact_number"] != nil {
+		t.Fatal("expected bounded counts and public fallback")
 	}
 }

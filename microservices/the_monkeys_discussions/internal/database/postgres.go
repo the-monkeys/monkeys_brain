@@ -23,7 +23,7 @@ type DiscussionDB interface {
 	ListPublicDiscussionIDs(ctx context.Context, before string) ([]string, string, error)
 	CreateDiscussion(ctx context.Context, in discussions.CreateInput) (*discussions.Post, error)
 	ListDiscussions(ctx context.Context, in discussions.ListInput) ([]*discussions.Post, error)
-	GetDiscussion(ctx context.Context, accountID, publicID string) (*discussions.Post, error)
+	GetDiscussion(ctx context.Context, accountID, publicID, targetReplyID string) (*discussions.Post, error)
 	ReplyToDiscussion(ctx context.Context, in discussions.ReplyInput) (*discussions.Reply, error)
 	LikeDiscussion(ctx context.Context, accountID, publicID string) (bool, error)
 	EditDiscussion(ctx context.Context, accountID, publicID, body string) (*discussions.Post, error)
