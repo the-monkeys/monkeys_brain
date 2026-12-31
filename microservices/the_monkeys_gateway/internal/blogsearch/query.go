@@ -93,7 +93,8 @@ func (c *Client) Search(ctx context.Context, opts SearchOpts) (*SearchResult, er
 
 // The HTTP handler validates the page before consulting Redis.
 func (c *Client) search(ctx context.Context, opts SearchOpts, page searchCursor) (*SearchResult, error) {
-	idField, err := c.blogIDSortField(ctx)
+	// Share concurrent probes only. A later miss must observe alias rollbacks.
+	idField, err := c.mapping.do(ctx, BlogIndexAlias, c.blogIDSortField)
 	if err != nil {
 		return nil, err
 	}
@@ -358,7 +359,10 @@ func decodeSearch(r io.Reader, limit int, page *searchCursor) (*SearchResult, er
 	var raw struct {
 		TimedOut bool  `json:"timed_out"`
 		Took     int64 `json:"took"`
-		Hits     struct {
+		Shards   struct {
+			Failed int `json:"failed"`
+		} `json:"_shards"`
+		Hits struct {
 			Total struct {
 				Value int64 `json:"value"`
 			} `json:"total"`
@@ -377,6 +381,9 @@ func decodeSearch(r io.Reader, limit int, page *searchCursor) (*SearchResult, er
 
 	if raw.TimedOut {
 		return nil, fmt.Errorf("blogsearch: ES search: %w", context.DeadlineExceeded)
+	}
+	if raw.Shards.Failed > 0 {
+		return nil, errSearchUnavailable
 	}
 	hits := raw.Hits.Hits
 	// Legacy cursors have no ranking timestamp. Keep the original total

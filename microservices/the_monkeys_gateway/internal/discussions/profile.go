@@ -2,14 +2,16 @@ package discussions
 
 import (
 	"context"
-	"github.com/the-monkeys/the_monkeys/common/searchtext"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/the-monkeys/the_monkeys/apis/serviceconn/gateway_discussion/pb"
+	"github.com/the-monkeys/the_monkeys/common/searchtext"
 	"github.com/the-monkeys/the_monkeys/microservices/the_monkeys_gateway/internal/profileread"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func (c *Client) ListProfile(ctx *gin.Context) {
@@ -31,9 +33,17 @@ func (c *Client) participation(ctx *gin.Context, filter searchtext.Participation
 	}
 	replies, search := tab == "replies", filter.Query != ""
 	req := &pb.ListDiscussionsReq{AccountId: accountID(ctx), BeforePublicId: filter.Before, ProfileUsername: filter.Username, ProfileReplies: !search && replies, SearchQuery: filter.Query, SearchReplies: search && replies}
-	rpc, cancel := context.WithTimeout(ctx.Request.Context(), 2*time.Second)
+	budget := 2 * time.Second
+	if search {
+		budget = 5 * time.Second
+	}
+	rpc, cancel := context.WithTimeout(ctx.Request.Context(), budget)
 	defer cancel()
 	res, err := profileread.Do(rpc, &c.feed, func() (*pb.ListDiscussionsResp, error) { return c.svc.ListDiscussions(rpc, req) })
+	if search && status.Code(err) == codes.DeadlineExceeded {
+		ctx.AbortWithStatusJSON(http.StatusGatewayTimeout, gin.H{"error": "Discussion search timed out."})
+		return
+	}
 	if c.fail(ctx, err, "list public discussions") {
 		return
 	}

@@ -43,8 +43,9 @@ const BlogIndexAlias = "the_monkeys_blogs"
 // Client wraps an Elasticsearch HTTP client with a context-bounded
 // transport. Constructed once at gateway boot.
 type Client struct {
-	es  *elasticsearch.Client
-	log *zap.SugaredLogger
+	es      *elasticsearch.Client
+	mapping inFlight[string]
+	log     *zap.SugaredLogger
 }
 
 // NewClient builds a Client. Caller contexts bound headers and body reads.
@@ -73,10 +74,11 @@ func NewClient(cfg *config.Config, log *zap.SugaredLogger) *Client {
 	}
 
 	es, err := elasticsearch.NewClient(elasticsearch.Config{
-		Addresses: []string{addr},
-		Username:  cfg.Opensearch.Username,
-		Password:  cfg.Opensearch.Password,
-		Transport: transport,
+		Addresses:    []string{addr},
+		Username:     cfg.Opensearch.Username,
+		Password:     cfg.Opensearch.Password,
+		Transport:    transport,
+		DisableRetry: true, // Never multiply load on an overloaded index.
 	})
 	if err != nil {
 		log.Warnw("blogsearch: ES client init failed; v2 blog search disabled", "err", err)

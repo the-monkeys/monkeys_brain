@@ -1185,7 +1185,7 @@ const (
 	searchV2QueryMaxLen = 128
 	searchV2LimitMax    = 50
 	searchV2LimitDflt   = 10
-	searchV2Timeout     = 500 * time.Millisecond
+	searchV2Timeout     = 3 * time.Second // Allow the existing 2.5s DB budget plus stream setup.
 	searchV2CacheTTL    = 30 * time.Second
 )
 
