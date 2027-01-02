@@ -8,6 +8,48 @@ import (
 	"time"
 )
 
+func TestPlainAndMarkupParagraphsHaveIdenticalPolicy(t *testing.T) {
+	for _, line := range []string{"ＡＢＣ café", "हिन्दी 中文", "a\nb", "é\u0301", "https://example.org www.example.org"} {
+		if PlainText(line) != PlainText("<i>"+line+"</i>") {
+			t.Fatalf("normalization changed for %q", line)
+		}
+	}
+	for _, body := range []string{"Report\n<b>Report</b>\n", "Report\n\n"} {
+		line := body + strings.Repeat("real ", MinimumWords-1) + " WwW.example.org HTTPS://example.org"
+		doc := map[string]any{"title": "Report", "body": line, "is_draft": false, "tags": []any{"Health"}}
+		for _, blocks := range []bool{false, true} {
+			if blocks {
+				doc["blocks"] = []any{map[string]any{"type": "paragraph", "data": map[string]any{"text": line}}}
+			}
+			if got := Assess(doc); got.Eligible || got.WordCount != MinimumWords-1 {
+				t.Fatalf("titles and URLs cannot count towards eligibility: %+v", got)
+			}
+		}
+	}
+}
+
+func BenchmarkHomepageAssessment(b *testing.B) {
+	for _, kind := range []string{"plain", "rich"} {
+		b.Run(kind, func(b *testing.B) {
+			line := "An example paragraph about a community project and its participants. "
+			if kind == "rich" {
+				line = "An <b>example</b> paragraph about a community project &amp; its participants. "
+			}
+			blocks := make([]any, 24)
+			for i := range blocks {
+				blocks[i] = map[string]any{"type": "paragraph", "data": map[string]any{"text": strings.Repeat(line, 4)}}
+			}
+			doc := map[string]any{"title": "Project notes", "is_draft": false, "tags": []any{"Community"}, "blocks": blocks}
+			b.ReportAllocs()
+			for b.Loop() {
+				if !Assess(doc).Eligible {
+					b.Fatal("fixture must exercise the eligible path")
+				}
+			}
+		})
+	}
+}
+
 func TestSharedWordCountFixtures(t *testing.T) {
 	data, err := os.ReadFile("testdata/word-count.json")
 	if err != nil {

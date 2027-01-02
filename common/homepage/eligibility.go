@@ -93,6 +93,10 @@ func PlainText(value string) string {
 	if len(value) > maxTextBytes {
 		value = value[:maxTextBytes]
 	}
+	// Plain paragraphs need normalization, but no entity, tag or newline parsing.
+	if !strings.ContainsAny(value, "<&\r\x00") {
+		return norm.NFKC.String(value)
+	}
 	z := html.NewTokenizer(strings.NewReader(value))
 	var b strings.Builder
 	hidden := ""
@@ -142,7 +146,11 @@ func blockTag(tag string) bool {
 // in Hindi and other scripts. Han and Japanese kana count as individual readable
 // units instead of treating a whole unspaced article as one ASCII word.
 func CountWords(value string) int {
-	text := urls.ReplaceAllString(PlainText(value), " ")
+	text := PlainText(value)
+	// Match the two possible prefixes of urls before scanning an entire body.
+	if strings.Contains(text, "://") || strings.Contains(strings.ToLower(text), "www.") {
+		text = urls.ReplaceAllString(text, " ")
+	}
 	count := 0
 	inWord := false
 	for _, r := range text {
@@ -198,11 +206,14 @@ func listText(value interface{}, depth int) string {
 
 // Filter individual visible units, so list items, legacy lines and structured
 // fields cannot turn editor placeholders into article body words.
+func bodyLine(text string) bool {
+	return text != "" && !bodyPlaceholders[text] && !commonPlaceholders[text]
+}
+
 func bodyUnit(value string) string {
 	var parts []string
 	for _, line := range strings.Split(value, "\n") {
-		text := comparable(line)
-		if text != "" && !bodyPlaceholders[text] && !commonPlaceholders[text] {
+		if bodyLine(comparable(line)) {
 			parts = append(parts, line)
 		}
 	}
@@ -371,6 +382,18 @@ func Assess(doc map[string]interface{}) Assessment {
 	}
 	var body strings.Builder
 	titleComparison := comparable(a.Title)
+	appendLines := func(value string) {
+		for line := range strings.SplitSeq(value, "\n") {
+			text := comparable(line)
+			if text == titleComparison {
+				continue
+			}
+			if bodyLine(text) {
+				body.WriteString(line)
+			}
+			body.WriteByte(' ')
+		}
+	}
 	for i, raw := range blocks {
 		block := object(raw)
 		data := object(block["data"])
@@ -378,25 +401,13 @@ func Assess(doc map[string]interface{}) Assessment {
 		if i == titleIndex || kind == "title" || kind == "header" && headerOne(data["level"]) {
 			continue
 		}
-		text := blockBody(kind, data)
-		for _, line := range strings.Split(text, "\n") {
-			if comparable(line) != titleComparison {
-				body.WriteString(bodyUnit(line))
-				body.WriteByte(' ')
-			}
-		}
+		appendLines(blockBody(kind, data))
 		if body.Len() >= maxTextBytes {
 			break
 		}
 	}
 	if len(blocks) == 0 {
-		text := stringValue(doc["body"])
-		for _, line := range strings.Split(text, "\n") {
-			if comparable(line) != titleComparison {
-				body.WriteString(bodyUnit(line))
-				body.WriteByte(' ')
-			}
-		}
+		appendLines(stringValue(doc["body"]))
 	}
 	a.WordCount = CountWords(body.String())
 	tags := array(doc["tags"])
